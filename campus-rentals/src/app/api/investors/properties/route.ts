@@ -782,6 +782,26 @@ export async function GET(request: NextRequest) {
     }
 
     // Compute estimated debt/debt service per property from the grouped loans
+    // Waterfall payouts per property. The waterfall engine records payouts only as tier rows,
+    // so without this the dashboard showed $0 distributed despite the Dec 2025 Freret refinance.
+    // Admin/manager: all payouts on the property. Investors: only their own payouts.
+    const isAdminView = user.role === 'ADMIN' || user.role === 'MANAGER'
+    const tierRowsForProps = loanPropertyIds.length
+      ? await prisma.waterfallTierDistribution.findMany({
+          where: {
+            waterfallTier: { waterfallStructure: { propertyId: { in: loanPropertyIds as string[] } } },
+            ...(isAdminView ? {} : { userId: user.id }),
+          },
+          select: { distributionAmount: true, waterfallTier: { select: { waterfallStructure: { select: { propertyId: true } } } } },
+        })
+      : []
+    const waterfallPaidByProperty = new Map<string, number>()
+    for (const t of tierRowsForProps) {
+      const pid = t.waterfallTier?.waterfallStructure?.propertyId
+      if (!pid) continue
+      waterfallPaidByProperty.set(pid, (waterfallPaidByProperty.get(pid) || 0) + num(t.distributionAmount))
+    }
+
     const withDebtEstimates = await Promise.all(uniqueInvestments.map(async (inv: any) => {
       try {
         const loans = loansByProperty.get(inv.propertyId) || []
@@ -867,7 +887,8 @@ export async function GET(request: NextRequest) {
         const equityValue = inv.dealStatus === 'UNDER_CONSTRUCTION'
           ? num(inv.investmentAmount)
           : Math.max(estimatedValue - estimatedCurrentDebt, 0) * ownershipShare
-        const distributionsTotal = (inv.distributions || []).reduce((s: number, d: any) => s + num(d.amount), 0)
+        const waterfallDistributed = waterfallPaidByProperty.get(inv.propertyId) || 0
+        const distributionsTotal = (inv.distributions || []).reduce((s: number, d: any) => s + num(d.amount), 0) + waterfallDistributed
 
         const result = {
           ...inv,
@@ -875,6 +896,7 @@ export async function GET(request: NextRequest) {
           estimatedMonthlyDebtService: Math.round(estimatedMonthlyDebtService),
           currentValue: Math.round(estimatedValue * 100) / 100,
           equityValue: Math.round(equityValue * 100) / 100,
+          waterfallDistributed: Math.round(waterfallDistributed * 100) / 100,
           totalReturn: Math.round((equityValue + distributionsTotal - num(inv.investmentAmount)) * 100) / 100,
           irr: irrCalculated == null ? null : Math.round(irrCalculated * 100) / 100,
           totalOriginalDebt: Math.round(totalOriginalDebt),
