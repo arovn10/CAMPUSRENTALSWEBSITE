@@ -33,6 +33,8 @@ interface Totals {
   byKind: Record<string, number>
   byCategory: Record<string, number>
   unverified: number
+  unverifiedAmount?: number
+  pendingAmount?: number
   missingReceipt: number
 }
 
@@ -117,7 +119,7 @@ export default function PropertyExpensesManager({
   }, [load])
 
   const visible = rows.filter((r) => (kindFilter === 'ALL' || r.kind === kindFilter) && (!catFilter || r.category === catFilter))
-  const visibleTotal = visible.filter((r) => r.status !== 'CANCELLED').reduce((s, r) => s + r.amount, 0)
+  const visibleTotal = visible.filter((r) => r.status === 'PAID').reduce((s, r) => s + r.amount, 0)
   const fileName = (id: string | null) => {
     const f = files.find((x) => x.id === id)
     return f ? f.originalName || f.fileName || 'Receipt' : null
@@ -233,8 +235,9 @@ export default function PropertyExpensesManager({
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
             <div className="rounded-xl bg-ink-50 p-3">
-              <p className="text-xs uppercase tracking-wider text-ink-500">Total spent</p>
+              <p className="text-xs uppercase tracking-wider text-ink-500">Spent (confirmed)</p>
               <p className="text-xl font-semibold text-ink-900">{usd(totals.spend)}</p>
+              {!!totals.unverifiedAmount && <p className="text-xs text-amber-700">+ {usd(totals.unverifiedAmount)} unverified</p>}
             </div>
             {['CLOSING', 'DRAW', 'CAPEX', 'OPEX', 'INCOME']
               .filter((k) => totals.byKind[k])
@@ -281,7 +284,7 @@ export default function PropertyExpensesManager({
               </button>
             )}
             <span className="ml-auto text-sm text-ink-500">
-              {visible.length} item{visible.length === 1 ? '' : 's'} · {usd(visibleTotal)}
+              {visible.length} item{visible.length === 1 ? '' : 's'} · {usd(visibleTotal)} confirmed
             </span>
           </div>
 
