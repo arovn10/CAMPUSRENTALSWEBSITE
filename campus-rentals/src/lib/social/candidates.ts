@@ -346,7 +346,7 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
       continue
     }
 
-    const pick = pickLeadUnit(available, state, neighbours(planned, 2))
+    const pick = pickLeadUnit(available, state, neighbours(planned, 2), slot.role === 'feature' ? 'feature' : 'unit')
     if (!pick) continue
     const { unit, p } = pick
     const urls = orderPhotos(await photosFor(pick), state, slot.role === 'feature' ? 6 : 10)
@@ -379,7 +379,7 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
         sourceRef: String(p.property_id),
         scheduledFor: slot.at,
       })
-      recordPlanned(state, slot.at, urls, caption, { propertyId: p.property_id, rent: p.price })
+      recordPlanned(state, slot.at, urls, caption, { propertyId: p.property_id, rent: p.price, role: 'unit' })
     } else {
       if (urls.length < 2) continue
       const caption = plannedFeatureCaption({ address: unit.label, highlight: unit.highlight, moveInLabel: c.moveInLabel }, slot.at, state)
@@ -394,7 +394,7 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
         sourceRef: String(p.property_id),
         scheduledFor: slot.at,
       })
-      recordPlanned(state, slot.at, urls, caption, { propertyId: p.property_id, rent: p.price })
+      recordPlanned(state, slot.at, urls, caption, { propertyId: p.property_id, rent: p.price, role: 'feature' })
     }
     planned.push({ slot, ids: [p.property_id] })
   }
