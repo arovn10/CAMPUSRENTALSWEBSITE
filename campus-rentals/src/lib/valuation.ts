@@ -101,9 +101,12 @@ export function estimateDebt(loans: LoanLike[], now: Date = new Date()): DebtEst
       currentDebt += calcRemainingBalance(principal, rate, amortYears, monthsElapsed)
       monthlyDebtService += num(loan.monthlyPayment) || calcMonthlyPayment(principal, rate, amortYears)
     } else {
-      // Interest-only, or no amortization term recorded: principal unchanged.
+      // Interest-only, or no amortization term recorded: principal unchanged. Use the recorded
+      // monthly payment when there is one (non-IO); else interest-only at the stated rate.
       currentDebt += principal
-      monthlyDebtService += rate > 0 ? (principal * (rate / 100)) / 12 : num(loan.monthlyPayment)
+      monthlyDebtService += paymentType !== 'IO' && num(loan.monthlyPayment) > 0
+        ? num(loan.monthlyPayment)
+        : rate > 0 ? (principal * (rate / 100)) / 12 : num(loan.monthlyPayment)
     }
   }
   return { currentDebt, originalDebt, monthlyDebtService, earliestLoanDate }

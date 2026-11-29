@@ -848,9 +848,13 @@ export async function GET(request: NextRequest) {
             const pmt = Number(loan.monthlyPayment) || calcMonthlyPayment(principal, rate || 0, amortYears)
             estimatedMonthlyDebtService += pmt
           } else {
-            // Fallback: treat as interest-only if no amort term
+            // No amortization term recorded: principal unchanged. Debt service = the recorded
+            // monthly payment when there is one (the real note payment, e.g. Crescent/Freret
+            // $8,160.54), otherwise interest-only at the stated rate.
             estimatedCurrentDebt += principal
-            estimatedMonthlyDebtService += rate > 0 ? (principal * (rate / 100)) / 12 : Number(loan.monthlyPayment || 0)
+            estimatedMonthlyDebtService += paymentType !== 'IO' && Number(loan.monthlyPayment) > 0
+              ? Number(loan.monthlyPayment)
+              : rate > 0 ? (principal * (rate / 100)) / 12 : Number(loan.monthlyPayment || 0)
           }
         }
 

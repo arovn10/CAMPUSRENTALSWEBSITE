@@ -60,7 +60,12 @@ export async function PUT(
         monthlyPayment: body.monthlyPayment !== undefined ? (body.monthlyPayment ? parseFloat(body.monthlyPayment) : null) : existingLoan.monthlyPayment,
         loanType: body.loanType !== undefined ? body.loanType : existingLoan.loanType,
         notes: body.notes !== undefined ? body.notes : existingLoan.notes,
-        isActive: body.isActive !== undefined ? body.isActive : existingLoan.isActive
+        isActive: body.isActive !== undefined ? body.isActive : existingLoan.isActive,
+        // Were silently dropped on edit; needed to model amortizing vs interest-only debt.
+        paymentType: body.paymentType === 'IO' || body.paymentType === 'AMORTIZING' ? body.paymentType : (existingLoan as any).paymentType,
+        amortizationYears: body.amortizationYears !== undefined
+          ? (body.amortizationYears ? parseInt(String(body.amortizationYears), 10) : null)
+          : (existingLoan as any).amortizationYears,
       }
     })
 
