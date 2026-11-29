@@ -21,13 +21,21 @@ import {
   neighborhoodCaption,
   pickHashtags,
   poolsFor,
-  campaignUnitCaption,
-  campaignFeatureCaption,
-  campaignLineupCaption,
 } from './captions'
 import { DEVELOPMENT_TOPICS, NEIGHBORHOOD_TOPICS } from './editorial'
 import { maxOpenDrafts } from './config'
-import { activeCampaign, upcomingSlots, unitForSlot, rotateForLineup, SLOT_STALE_HOURS, type Campaign } from './campaign'
+import { activeCampaign, upcomingSlots, SLOT_STALE_HOURS, type Campaign, type Slot } from './campaign'
+import {
+  loadPlanState,
+  recordPlanned,
+  pickLeadUnit,
+  orderPhotos,
+  rotateLineupByHistory,
+  neighbours,
+  plannedUnitCaption,
+  plannedFeatureCaption,
+  plannedLineupCaption,
+} from './planner'
 
 export interface Candidate {
   kind: SocialPostKind
@@ -239,7 +247,7 @@ interface CampaignBuild {
 }
 
 /**
- * Drafts for the next three Mon/Wed/Fri slots of a leasing campaign. Every
+ * Drafts for the coming Mon/Wed/Fri slots of a leasing campaign (five weeks). Every
  * fact in the copy comes from the live listing; the campaign only decides
  * which units, which day, and the move-in date.
  */
@@ -270,58 +278,94 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
   })
   const listedIds = new Set(available.map((a) => a.unit.propertyId))
 
+  // Plan the whole horizon as one sequence, informed by every past and queued
+  // post (planner.ts): least-recently-featured unit leads, photos the last post
+  // didn't show come first, openings don't repeat, context lines by date.
+  const state = await loadPlanState()
+  const planned: Array<{ slot: Slot; ids: number[] }> = []
   const candidates: Candidate[] = []
+  const photoCache = new Map<number, string[]>()
+  const photosFor = async (a: (typeof available)[number]) => {
+    const id = a.p.property_id
+    if (!photoCache.has(id)) photoCache.set(id, await listingPhotoUrls(id, 10, a.unit.photoIds))
+    return photoCache.get(id) ?? []
+  }
+
   for (const slot of upcomingSlots(now)) {
     const base = `campaign:${c.slug}:${slot.role}:${slot.day}`
 
-    if (slot.role === 'lineup') {
-      if (available.length < 2) continue // a carousel needs two images; Monday covers a lone unit
-      const lineup = rotateForLineup(available, slot)
-      const covers: string[] = []
-      for (const a of lineup) {
-        const [cover] = await listingPhotoUrls(a.p.property_id, 1, a.unit.photoIds)
-        if (cover) covers.push(cover)
-      }
-      if (covers.length < 2) continue
-      candidates.push({
-        kind: 'LISTING',
-        format: 'CAROUSEL',
-        caption: campaignLineupCaption(
-          lineup.map((a) => ({ address: a.unit.label, bedrooms: a.p.bedrooms, bathrooms: a.p.bathrooms, price: a.p.price })),
-          c.moveInLabel,
-          slot.week,
-        ),
-        hashtags: pickHashtags(base, poolsFor('LISTING', 'Tulane University')),
-        mediaUrls: covers.slice(0, 10),
-        altText: `Exterior photos of ${available.length} homes near Tulane available ${c.moveInLabel}`,
-        sourceKey: base,
-        sourceRef: available.map((a) => a.p.property_id).join(','),
-        scheduledFor: slot.at,
-      })
+    // Already planned for this slot (queued, approved or sent): keep it, and
+    // let it count as a neighbour. Its photos/opening are already in `state`.
+    const existing = await prisma.socialPost.findFirst({
+      where: { sourceKey: { startsWith: base }, status: { in: ['DRAFT', 'APPROVED', 'PUBLISHING', 'PUBLISHED'] } },
+      select: { sourceRef: true, sourceKey: true },
+    })
+    if (existing) {
+      const ids = (existing.sourceRef ?? '').split(',').map(Number).filter(Number.isFinite)
+      planned.push({ slot, ids: slot.role === 'lineup' ? ids.slice(0, 1) : ids })
       continue
     }
 
-    const pick = unitForSlot(available, slot)
+    if (slot.role === 'lineup') {
+      if (available.length < 2) continue // a carousel needs two images; Monday covers a lone unit
+      const coverById = new Map<number, string>()
+      for (const a of available) {
+        const [cover] = await photosFor(a)
+        if (cover) coverById.set(a.p.property_id, cover)
+      }
+      const lineup = rotateLineupByHistory(available, (a) => coverById.get(a.p.property_id), state, neighbours(planned, 1))
+      const covers = lineup.map((a) => coverById.get(a.p.property_id)).filter((u): u is string => Boolean(u))
+      if (covers.length < 2) continue
+      const caption = plannedLineupCaption(
+        lineup.map((a) => ({ address: a.unit.label, bedrooms: a.p.bedrooms, bathrooms: a.p.bathrooms, price: a.p.price })),
+        c.units.length,
+        c.moveInLabel,
+        slot.at,
+        state,
+      )
+      const mediaUrls = covers.slice(0, 10)
+      candidates.push({
+        kind: 'LISTING',
+        format: 'CAROUSEL',
+        caption,
+        hashtags: pickHashtags(base, poolsFor('LISTING', 'Tulane University')),
+        mediaUrls,
+        altText: `Exterior photos of ${available.length} homes near Tulane available ${c.moveInLabel}`,
+        sourceKey: base,
+        sourceRef: lineup.map((a) => a.p.property_id).join(','),
+        scheduledFor: slot.at,
+      })
+      recordPlanned(state, slot.at, mediaUrls, caption)
+      planned.push({ slot, ids: [lineup[0].p.property_id] })
+      continue
+    }
+
+    const pick = pickLeadUnit(available, state, neighbours(planned, 2))
     if (!pick) continue
     const { unit, p } = pick
-    const urls = await listingPhotoUrls(p.property_id, slot.role === 'feature' ? 6 : 10, unit.photoIds)
+    const urls = orderPhotos(await photosFor(pick), state, slot.role === 'feature' ? 6 : 10)
     if (urls.length === 0) continue
     const sourceKey = `${base}:${p.property_id}`
 
     if (slot.role === 'unit') {
-      candidates.push({
-        kind: 'LISTING',
-        format: urls.length >= 2 ? 'CAROUSEL' : 'IMAGE',
-        caption: campaignUnitCaption({
-          name: p.name,
+      const caption = plannedUnitCaption(
+        {
           address: unit.label,
           bedrooms: p.bedrooms,
           bathrooms: p.bathrooms,
           price: p.price,
           squareFeet: p.squareFeet || null,
-          school: p.school,
           moveInLabel: c.moveInLabel,
-        }),
+          moveIn: c.moveIn,
+        },
+        slot.at,
+        state,
+        p.property_id,
+      )
+      candidates.push({
+        kind: 'LISTING',
+        format: urls.length >= 2 ? 'CAROUSEL' : 'IMAGE',
+        caption,
         hashtags: pickHashtags(sourceKey, poolsFor('LISTING', p.school)),
         mediaUrls: urls,
         altText: `${p.bedrooms} bedroom rental at ${unit.label}, New Orleans`,
@@ -329,12 +373,14 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
         sourceRef: String(p.property_id),
         scheduledFor: slot.at,
       })
+      recordPlanned(state, slot.at, urls, caption, { propertyId: p.property_id, rent: p.price })
     } else {
       if (urls.length < 2) continue
+      const caption = plannedFeatureCaption({ address: unit.label, highlight: unit.highlight, moveInLabel: c.moveInLabel }, slot.at, state)
       candidates.push({
         kind: 'PHOTO_FEATURE',
         format: 'CAROUSEL',
-        caption: campaignFeatureCaption({ address: unit.label, highlight: unit.highlight, moveInLabel: c.moveInLabel }),
+        caption,
         hashtags: pickHashtags(sourceKey, poolsFor('PHOTO_FEATURE', p.school)),
         mediaUrls: urls,
         altText: `Interior and exterior photos of ${unit.label}, New Orleans`,
@@ -342,7 +388,9 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
         sourceRef: String(p.property_id),
         scheduledFor: slot.at,
       })
+      recordPlanned(state, slot.at, urls, caption, { propertyId: p.property_id, rent: p.price })
     }
+    planned.push({ slot, ids: [p.property_id] })
   }
 
   return { candidates, listedIds, dataWarnings }
