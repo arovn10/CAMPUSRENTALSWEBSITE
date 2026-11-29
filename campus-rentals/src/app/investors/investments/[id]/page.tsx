@@ -21,6 +21,7 @@ import {
   ArrowDownTrayIcon
 } from '@heroicons/react/24/outline'
 import PropertyLoansManager from '@/components/PropertyLoansManager'
+import PropertyExpensesManager from '@/components/PropertyExpensesManager'
 import DealPhotoManager from '@/components/DealPhotoManager'
 import DealFileManager from '@/components/DealFileManager'
 import DealFollowersManager from '@/components/DealFollowersManager'
@@ -2426,6 +2427,15 @@ export default function InvestmentDetailPage() {
             <div className="mt-6">
               <PropertyLoansManager 
                 propertyId={investment.property.id} 
+                authToken={getAuthToken()}
+                readOnly={currentUser?.role === 'INVESTOR'}
+              />
+            </div>
+
+            {/* Expenses / receipts / invoices / construction draws */}
+            <div className="mt-6">
+              <PropertyExpensesManager
+                propertyId={investment.property.id}
                 authToken={getAuthToken()}
                 readOnly={currentUser?.role === 'INVESTOR'}
               />
