@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth'
-import { buildCapitalAccount } from '@/lib/ims/capitalAccount'
+import { buildCapitalAccount, buildFirmCapitalAccount } from '@/lib/ims/capitalAccount'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,7 +24,11 @@ export async function GET(request: NextRequest) {
   const userId = isAdmin && requestedUserId ? requestedUserId : auth.id
 
   try {
-    const payload = await buildCapitalAccount(userId)
+    // An admin with no ?userId gets the firm-wide book (all investors merged per deal);
+    // admins rarely hold personal positions, so their own account was always empty.
+    const payload = auth.role === 'ADMIN' && !requestedUserId
+      ? await buildFirmCapitalAccount()
+      : await buildCapitalAccount(userId)
     return NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     console.error('[capital-account] failed:', error)

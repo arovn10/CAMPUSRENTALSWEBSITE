@@ -945,6 +945,28 @@ export async function GET(request: NextRequest) {
           totalProjectCost: Math.round((inv.investmentAmount || 0) + totalOriginalDebt),
           proformaStartDate: proformaStartDate.toISOString() // Store the start date for proforma calculations
         }
+        // The nested per-entity / per-direct rows were formatted before debt and dated cash
+        // flows were known, so they carried a gross-value simple return (e.g. Joseph showed
+        // 272.86% nested vs -0.68% XIRR on the row). Re-derive them on the same equity basis.
+        const reMetric = (row: any) => {
+          if (!row) return row
+          if (row.id === inv.id) {
+            return { ...row, currentValue: result.currentValue, equityValue: result.equityValue, totalReturn: result.totalReturn, irr: result.irr }
+          }
+          const share = row.ownershipPercentage != null ? num(row.ownershipPercentage) / 100 : 1
+          const rowEquity = inv.dealStatus === 'UNDER_CONSTRUCTION'
+            ? num(row.investmentAmount)
+            : Math.max(estimatedValue - estimatedCurrentDebt, 0) * share
+          const rowDist = (row.distributions || []).reduce((s: number, d: any) => s + num(d.amount), 0)
+          return {
+            ...row,
+            equityValue: Math.round(rowEquity * 100) / 100,
+            totalReturn: Math.round((rowEquity + rowDist - num(row.investmentAmount)) * 100) / 100,
+            irr: null,
+          }
+        }
+        if (Array.isArray((result as any).allEntityInvestments)) (result as any).allEntityInvestments = (result as any).allEntityInvestments.map(reMetric)
+        if (Array.isArray((result as any).directInvestments)) (result as any).directInvestments = (result as any).directInvestments.map(reMetric)
 
         try {
           console.log('[INVESTORS/PROPERTIES] Debt estimate', JSON.stringify({
