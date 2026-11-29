@@ -11,7 +11,7 @@ Non-negotiable. If a task conflicts with one of these, stop and surface it inste
 
 ## Money & data integrity
 
-5. **Money is `Decimal`, never `Float`.** New monetary columns are `Decimal(15,2)`. Wrap Decimal reads used in arithmetic with `Number(...)`.
+5. **Money is `Decimal`, never `Float`.** New monetary columns are `Decimal(15,2)`. Wrap Decimal reads used in arithmetic with `Number(...)`. Decimals reach the browser as JSON **strings** — `+` concatenates them (INC-2026-11-28); use `num()` from `src/lib/valuation.ts`. Property value/equity comes only from `valuation.ts` (NOI ÷ cap rate, net of debt).
 6. **The investor portal is a system of record.** Every change to investor-money code goes through additive migrations and is ownership-scoped.
 
 ## Security
