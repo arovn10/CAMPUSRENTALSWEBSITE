@@ -11,6 +11,10 @@ import {
 } from '@/lib/social/config'
 import { cadenceAllowance } from '@/lib/social/publish'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 

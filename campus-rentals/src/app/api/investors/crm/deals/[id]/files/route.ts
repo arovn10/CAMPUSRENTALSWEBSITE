@@ -3,6 +3,11 @@ import { query, queryOne } from '@/lib/db'
 import { requireAuth } from '@/lib/auth'
 import { savePipelineDealFile } from '@/lib/pipelineDealFileStorage'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 const MAX_FILE_SIZE = 50 * 1024 * 1024 // 50MB
 const ALLOWED_TYPES = [
   'application/pdf',

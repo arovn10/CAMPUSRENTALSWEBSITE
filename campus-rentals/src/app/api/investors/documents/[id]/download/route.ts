@@ -11,6 +11,11 @@ import {
   createDocumentReadStream,
 } from '@/lib/documentStorage'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 /**
  * GET /api/investors/documents/[id]/download
  * Stream the file after checking auth and visibility. Supports both:

@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
 import { migrationJobs } from '@/lib/migration-jobs';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 /**
  * GET /api/admin/migrate/insurance-tax-docs/status?jobId=xxx
  * Get migration job status

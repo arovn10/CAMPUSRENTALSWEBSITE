@@ -4,6 +4,11 @@ import { canAccessProperty } from '@/lib/access'
 import { prisma } from '@/lib/prisma'
 import { investorS3Service } from '@/lib/investorS3Service'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 // Increase max duration for file uploads
 export const maxDuration = 60
 

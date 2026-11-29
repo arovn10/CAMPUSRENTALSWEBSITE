@@ -7,6 +7,11 @@ import {
   deletePipelineDealFile,
 } from '@/lib/pipelineDealFileStorage'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 // DELETE – remove a file from the deal
 export async function DELETE(
   request: NextRequest,

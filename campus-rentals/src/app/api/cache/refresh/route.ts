@@ -19,6 +19,11 @@ import { getCoordinates } from '@/utils/coordinateCache';
 import { s3ToCloudFrontUrl } from '@/utils/api';
 import { downloadAndCacheImage } from '@/utils/serverCache';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 // Fetch and cache all data (same as in properties route)
 async function fetchAndCacheAllData() {
   console.log('🔄 Comprehensive data refresh from API (regular cache refresh)...');

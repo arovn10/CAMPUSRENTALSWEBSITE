@@ -9,6 +9,11 @@ import { s3ToCloudFrontUrl } from '@/utils/api';
 import fs from 'fs';
 import path from 'path';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 export async function POST(request: NextRequest) {
   // Was anonymous: anyone could trigger a full image re-download on the server.
   const user = await requireAuth(request);

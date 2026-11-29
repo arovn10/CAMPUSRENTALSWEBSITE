@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireCronSecret, errorResponse } from '@/lib/social/guard'
 import { runTrackingCycle } from '@/lib/social/insights'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 export const maxDuration = 300

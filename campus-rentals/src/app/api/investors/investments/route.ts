@@ -3,6 +3,11 @@ import { requireAuth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { buildCapitalAccount, buildFirmCapitalAccount } from '@/lib/ims/capitalAccount'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 export async function POST(request: NextRequest) {
   try {
     const user = await requireAuth(request)
@@ -110,7 +115,7 @@ export async function GET(request: NextRequest) {
     try {
       console.log('[INVESTORS/INVESTMENTS] Response summary', JSON.stringify({ count: formattedInvestments.length, totalAmount: formattedInvestments.reduce((s, i: any) => s + (i.investmentAmount || 0), 0) }))
     } catch {}
-    return NextResponse.json(formattedInvestments, { headers: { 'x-pid': String(process.pid) } })
+    return NextResponse.json(formattedInvestments)
   } catch (error) {
     console.error('Error fetching investments:', error)
     return NextResponse.json(

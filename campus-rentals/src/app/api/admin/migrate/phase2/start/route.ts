@@ -5,6 +5,11 @@ import { join } from 'path';
 import { Client } from 'pg';
 import { migrationJobs, MigrationJob } from '@/lib/migration-jobs';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 /**
  * POST /api/admin/migrate/phase2/start
  * Start Phase 2 migration asynchronously

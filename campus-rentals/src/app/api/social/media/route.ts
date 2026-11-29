@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import sharp from 'sharp'
 import { MEDIA_SOURCE_HOSTS, MEDIA_SIDE, MAX_CROP_LOSS } from '@/lib/social/media'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
