@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { positionIrrPercent } from '@/lib/ims/metrics'
+import { buildCapitalAccount } from '@/lib/ims/capitalAccount'
 
 export async function POST(request: NextRequest) {
   try {
@@ -73,59 +73,36 @@ export async function GET(request: NextRequest) {
       console.log('[INVESTORS/INVESTMENTS] Request start', JSON.stringify({ role: user.role, userId: user.id, email: (user as any).email || null }))
     } catch {}
 
-    // Get real investments from database
-    const investments = await prisma.investment.findMany({
-      where: { userId: user.id },
-      include: { 
-        property: true,
-        distributions: true
-      }
-    })
-
-    try {
-      const totalAmount = investments.reduce((s, i) => s + Number(i.investmentAmount || 0), 0)
-      console.log('[INVESTORS/INVESTMENTS] Direct investments', JSON.stringify({ count: investments.length, totalAmount }))
-    } catch {}
-
-    const asOf = new Date()
-    // Transform the data to match the expected format
-    const formattedInvestments = investments.map(investment => {
-      const totalDistributions = investment.distributions.reduce((sum, dist) => sum + Number(dist.amount), 0)
-      const currentValue = Number(investment.property?.currentValue ?? investment.investmentAmount ?? 0)
-      const invested = Number(investment.investmentAmount ?? 0)
-      const totalReturn = currentValue - invested + totalDistributions
-      // True annualized XIRR over dated cash flows (contribution → distributions → terminal value).
-      const irr = positionIrrPercent({
-        contributions: invested > 0
-          ? [{ amount: invested, date: investment.investmentDate ?? investment.createdAt }]
-          : [],
-        distributions: investment.distributions.map(dist => ({
-          amount: Number(dist.amount),
-          date: dist.distributionDate,
-        })),
-        currentValue,
-        asOf,
-      })
-
+    // Positions come from the capital-account engine (direct + entity-held), so Portfolio,
+    // Performance and Properties match the Capital Account page and PDF statements.
+    // Previously this read only direct Investment rows → $0 for LLC-held investors.
+    const account = await buildCapitalAccount(user.id)
+    const formattedInvestments = account.accounts.map((acc) => {
+      const m = acc.metrics
+      const distributions = acc.ledger.filter((l) => l.type === 'DISTRIBUTION')
       return {
-        id: investment.id,
-        propertyId: investment.propertyId,
-        propertyName: investment.property.name,
-        propertyAddress: investment.property.address,
-        investmentAmount: investment.investmentAmount,
-        currentValue: currentValue,
-        totalReturn: totalReturn,
-        irr: Math.round(irr * 100) / 100,
-        ownershipPercentage: investment.ownershipPercentage ?? null,
-        status: investment.status,
-        investmentDate: investment.investmentDate?.toISOString() ?? null,
-        distributions: investment.distributions.map(dist => ({
-          id: dist.id,
-          amount: dist.amount,
-          distributionDate: dist.distributionDate.toISOString(),
-          distributionType: dist.distributionType,
-          description: `${dist.distributionType} distribution`
-        }))
+        id: acc.linkId ?? acc.propertyId,
+        propertyId: acc.propertyId,
+        propertyName: acc.propertyName,
+        propertyAddress: acc.address,
+        investmentAmount: Math.round(m.totalContributed * 100) / 100,
+        // Investor's share of equity (value − debt); see src/lib/valuation.ts
+        currentValue: Math.round(m.currentValue * 100) / 100,
+        totalReturn: Math.round((m.currentValue + m.totalDistributed - m.totalContributed) * 100) / 100,
+        irr: m.irr != null ? Math.round(m.irr * 10000) / 100 : null,
+        ownershipPercentage: acc.ownershipPercent,
+        status: 'ACTIVE',
+        dealStatus: acc.dealStatus,
+        investmentDate: acc.investmentDate ? acc.investmentDate.toISOString() : null,
+        // Kept for older clients that read inv.property.currentValue.
+        property: { id: acc.propertyId, name: acc.propertyName, address: acc.address, currentValue: Math.round(m.currentValue * 100) / 100 },
+        distributions: distributions.map((d, i) => ({
+          id: `${acc.propertyId}-${i}`,
+          amount: d.amount,
+          distributionDate: new Date(d.date).toISOString(),
+          distributionType: 'DISTRIBUTION',
+          description: 'Distribution',
+        })),
       }
     })
 

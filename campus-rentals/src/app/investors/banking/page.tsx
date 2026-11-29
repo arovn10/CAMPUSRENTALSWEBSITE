@@ -82,7 +82,7 @@ const usdBalance = (n: number) =>
   }).format(Math.abs(n))}`
 
 const dateFmt = (d: string) =>
-  new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+  new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
 
 function token() {
   if (typeof window === 'undefined') return ''

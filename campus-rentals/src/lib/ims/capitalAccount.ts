@@ -6,6 +6,7 @@ import {
   type AccountMetrics,
   type CashFlow,
 } from '@/lib/ims/metrics'
+import { estimatePropertyValue, propertyCurrentDebt, type ValuableProperty } from '@/lib/valuation'
 
 /**
  * Capital-account derivation — the single source of truth for an investor's
@@ -20,7 +21,12 @@ import {
  *  - Distributions: direct Distribution(userId) + EntityDistribution(userId).
  *    (WaterfallTierDistribution is intentionally NOT added — it is the detailed
  *    breakdown of the same money.)
- *  - Current value: property.currentValue × the investor's ownership fraction.
+ *  - Current value: the investor's share of property EQUITY —
+ *      (NOI ÷ cap rate − current debt) × ownership fraction  (src/lib/valuation.ts).
+ *    Until 2026-11-28 this was gross property.currentValue × ownership, which ignored
+ *    the mortgage and overstated every position (and its MOIC/IRR) by the debt.
+ *    Under-construction deals are carried at contributed cost (no unrealized gain)
+ *    because NOI ÷ cap rate there is a stabilized projection, not a current value.
  */
 
 export interface LedgerEntry {
@@ -31,6 +37,9 @@ export interface LedgerEntry {
 
 export interface CapitalAccountDeal {
   propertyId: string
+  /** Investment or EntityInvestment id — what /investors/investments/[id] resolves. */
+  linkId: string | null
+  investmentDate: Date | null
   propertyName: string
   address: string | null
   dealStatus: string | null
@@ -54,7 +63,8 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     propertyName: string
     address: string | null
     dealStatus: string | null
-    propertyCurrentValue: number
+    property: ValuableProperty
+    linkId: string | null
     ownershipFraction: number
     contributions: CashFlow[]
     distributions: CashFlow[]
@@ -66,7 +76,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     address: string | null
     dealStatus: string | null
     currentValue: unknown
-  }): Acc => {
+  } & ValuableProperty): Acc => {
     let a = byProperty.get(p.id)
     if (!a) {
       a = {
@@ -74,7 +84,8 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
         propertyName: p.name,
         address: p.address,
         dealStatus: p.dealStatus,
-        propertyCurrentValue: Number(p.currentValue ?? 0),
+        property: p,
+        linkId: null,
         ownershipFraction: 0,
         contributions: [],
         distributions: [],
@@ -99,6 +110,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     dealCoveredInvestmentIds.add(ei.id)
     entityCoveredPropertyIds.add(ei.property.id)
     const a = ensure(ei.property)
+    a.linkId ??= ei.id
     a.ownershipFraction += Number(row.ownershipPercentage ?? 0) / 100
     const amount = Number(row.investmentAmount ?? 0)
     if (amount > 0) {
@@ -123,6 +135,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
       if (!ei.property) continue
       entityCoveredPropertyIds.add(ei.property.id)
       const a = ensure(ei.property)
+      a.linkId ??= ei.id
       a.ownershipFraction += ownerPct * (Number(ei.ownershipPercentage ?? 0) / 100)
       const share =
         totalEntityInvested > 0
@@ -151,6 +164,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
       continue
     }
     const a = ensure(inv.property)
+    a.linkId ??= inv.id
     a.ownershipFraction += Number(inv.ownershipPercentage ?? 0) / 100
     if (inv.investmentAmount != null) {
       a.contributions.push({
@@ -175,12 +189,24 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     a.distributions.push({ amount: Number(ed.amount), date: ed.distributionDate })
   }
 
+  // Batch-load active loans for every property in the account (one query).
+  const propertyIds = Array.from(byProperty.keys())
+  const loans = propertyIds.length
+    ? await prisma.propertyLoan.findMany({ where: { propertyId: { in: propertyIds }, isActive: true } })
+    : []
+  const loansByProperty = new Map<string, typeof loans>()
+  for (const l of loans) {
+    const list = loansByProperty.get(l.propertyId) || []
+    list.push(l)
+    loansByProperty.set(l.propertyId, list)
+  }
+
   const accountFlows: AccountFlows[] = []
   const accounts: CapitalAccountDeal[] = Array.from(byProperty.values()).map((a) => {
     const flows: AccountFlows = {
       contributions: a.contributions,
       distributions: a.distributions,
-      currentValue: a.propertyCurrentValue * Math.min(Math.max(a.ownershipFraction, 0), 1),
+      currentValue: positionValue(a, loansByProperty.get(a.propertyId) || []),
       asOf,
     }
     accountFlows.push(flows)
@@ -189,8 +215,14 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
       ...a.contributions.map((c) => ({ type: 'CONTRIBUTION' as const, amount: c.amount, date: c.date })),
       ...a.distributions.map((d) => ({ type: 'DISTRIBUTION' as const, amount: d.amount, date: d.date })),
     ].sort((x, y) => new Date(y.date).getTime() - new Date(x.date).getTime())
+    const firstContribution = a.contributions.reduce<Date | null>(
+      (d, c) => (!d || c.date < d ? c.date : d),
+      null
+    )
     return {
       propertyId: a.propertyId,
+      linkId: a.linkId,
+      investmentDate: firstContribution,
       propertyName: a.propertyName,
       address: a.address,
       dealStatus: a.dealStatus,
@@ -202,4 +234,18 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
 
   const consolidated = consolidate(accountFlows)
   return { asOf, userId, consolidated, accounts }
+}
+
+
+/** Investor's share of property equity; under-construction deals held at cost. */
+function positionValue(
+  a: { property: ValuableProperty; dealStatus: string | null; ownershipFraction: number; contributions: CashFlow[] },
+  loans: Parameters<typeof propertyCurrentDebt>[1]
+): number {
+  if (a.dealStatus === 'UNDER_CONSTRUCTION') {
+    return a.contributions.reduce((s, c) => s + c.amount, 0)
+  }
+  const fraction = Math.min(Math.max(a.ownershipFraction, 0), 1)
+  const equity = Math.max(estimatePropertyValue(a.property) - propertyCurrentDebt(a.property, loans), 0)
+  return equity * fraction
 }

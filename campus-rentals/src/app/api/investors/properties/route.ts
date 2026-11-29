@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { num, propertyNOI, estimatePropertyValue } from '@/lib/valuation'
 import { requireAuth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { query } from '@/lib/db'
@@ -226,9 +227,9 @@ export async function GET(request: NextRequest) {
 
     // Transform the regular investments data
     const formattedInvestments = investments.map((investment: any) => {
-      const totalDistributions = investment.distributions.reduce((sum: number, dist: any) => sum + dist.amount, 0)
-      const currentValue = investment.property?.currentValue ?? investment.investmentAmount ?? 0
-      const invested = investment.investmentAmount ?? 0
+      const totalDistributions = investment.distributions.reduce((sum: number, dist: any) => sum + num(dist.amount), 0)
+      const currentValue = investment.property ? estimatePropertyValue(investment.property) : num(investment.investmentAmount)
+      const invested = num(investment.investmentAmount)
       const totalReturn = currentValue - invested + totalDistributions
       const irr = invested > 0 ? (totalReturn / invested) * 100 : 0
 
@@ -493,8 +494,8 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      const totalDistributions = entityInvestment.entityDistributions.reduce((sum: number, dist: any) => sum + dist.amount, 0)
-      const currentValue = entityInvestment.property?.currentValue ?? finalInvestmentAmount
+      const totalDistributions = entityInvestment.entityDistributions.reduce((sum: number, dist: any) => sum + num(dist.amount), 0)
+      const currentValue = entityInvestment.property ? estimatePropertyValue(entityInvestment.property) : finalInvestmentAmount
       const totalReturn = currentValue - finalInvestmentAmount + totalDistributions
       const irr = finalInvestmentAmount > 0 ? (totalReturn / finalInvestmentAmount) * 100 : 0
 
@@ -829,23 +830,24 @@ export async function GET(request: NextRequest) {
           (inv.investmentDate ? new Date(inv.investmentDate) : null) ||
           (inv.property?.acquisitionDate ? new Date(inv.property.acquisitionDate) : new Date())
         
-        const annualNOI = (((inv.property?.monthlyRent || 0) * 12) + ((inv.property?.otherIncome || 0) * 12)) - (inv.property?.annualExpenses || 0)
+        const annualNOI = propertyNOI(inv.property)
         const annualDebtService = estimatedMonthlyDebtService * 12
         const yearCashFlows: number[] = []
         // Year 0 is negative equity (investment amount) - this represents the loan closing date
-        yearCashFlows.push(-(inv.investmentAmount || 0))
+        yearCashFlows.push(-num(inv.investmentAmount))
         // Years 1-4
         for (let y = 1; y <= 4; y++) {
           yearCashFlows.push(annualNOI - annualDebtService)
         }
         // Year 5 adds sale proceeds (estimated value - payoff)
-        const estimatedValue = (inv.property?.capRate && inv.property.capRate > 0) ? (annualNOI / (inv.property.capRate / 100)) : 0
+        const estimatedValue = estimatePropertyValue(inv.property)
         const saleProceeds = Math.max(estimatedValue - estimatedCurrentDebt, 0)
         yearCashFlows.push((annualNOI - annualDebtService) + saleProceeds)
 
         const calcIRR = (cfs: number[]) => {
-          // Bisection method between -0.99 and 1.0 (i.e., -99% to 100% annual IRR)
-          let low = -0.99, high = 1.0
+          // Bisection between -99% and 1000%. The old upper bound of 100% silently
+          // capped strong deals at exactly "100%".
+          let low = -0.99, high = 10.0
           const npv = (rate: number) => cfs.reduce((acc, cf, i) => acc + cf / Math.pow(1 + rate, i), 0)
           let mid = 0
           for (let i = 0; i < 60; i++) {
@@ -858,13 +860,23 @@ export async function GET(request: NextRequest) {
           return mid * 100 // percentage
         }
 
-        const irrCalculated = calcIRR(yearCashFlows)
+        // No equity in → IRR is undefined (was reported as the 100% cap).
+        const irrCalculated: number | null = num(inv.investmentAmount) > 0 ? calcIRR(yearCashFlows) : null
+        // Return on an equity basis: the entity's share of (value − debt), not gross value.
+        const ownershipShare = inv.ownershipPercentage != null ? num(inv.ownershipPercentage) / 100 : 1
+        const equityValue = inv.dealStatus === 'UNDER_CONSTRUCTION'
+          ? num(inv.investmentAmount)
+          : Math.max(estimatedValue - estimatedCurrentDebt, 0) * ownershipShare
+        const distributionsTotal = (inv.distributions || []).reduce((s: number, d: any) => s + num(d.amount), 0)
 
         const result = {
           ...inv,
           estimatedCurrentDebt: Math.round(estimatedCurrentDebt),
           estimatedMonthlyDebtService: Math.round(estimatedMonthlyDebtService),
-          irr: Math.round(irrCalculated * 100) / 100,
+          currentValue: Math.round(estimatedValue * 100) / 100,
+          equityValue: Math.round(equityValue * 100) / 100,
+          totalReturn: Math.round((equityValue + distributionsTotal - num(inv.investmentAmount)) * 100) / 100,
+          irr: irrCalculated == null ? null : Math.round(irrCalculated * 100) / 100,
           totalOriginalDebt: Math.round(totalOriginalDebt),
           totalProjectCost: Math.round((inv.investmentAmount || 0) + totalOriginalDebt),
           proformaStartDate: proformaStartDate.toISOString() // Store the start date for proforma calculations

@@ -32,7 +32,7 @@ const usd = (n: number | null | undefined) =>
     : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n)
 const pct = (n: number | null | undefined) => (n == null ? '—' : `${(n * 100).toFixed(1)}%`)
 const mult = (n: number | null | undefined) => (n == null ? '—' : `${n.toFixed(2)}x`)
-const dateFmt = (d: string) => new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+const dateFmt = (d: string) => new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
 
 function token() {
   if (typeof window === 'undefined') return ''

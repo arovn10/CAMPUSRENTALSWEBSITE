@@ -1,5 +1,6 @@
 'use client'
 
+import { num, estimatePropertyValue } from '@/lib/valuation'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -358,14 +359,10 @@ export default function InvestorDashboard() {
       .filter(inv => inv.fundingStatus === 'FUNDED')
       .reduce((sum, inv) => sum + (inv.investmentAmount ?? 0), 0)
     // Helpers to estimate value from NOI calculator
-    const estimateValue = (inv: Investment) => {
-      const rent = inv.property?.monthlyRent ?? 0
-      const other = inv.property?.otherIncome ?? 0
-      const annualExp = inv.property?.annualExpenses ?? 0
-      const capRate = inv.property?.capRate ?? 0
-      const annualNOI = Math.max(((rent + other) * 12) - annualExp, 0)
-      return capRate > 0 ? (annualNOI / (capRate / 100)) : (inv.currentValue ?? 0)
-    }
+    // Money fields arrive as strings (Prisma Decimal → JSON). The old inline version added
+    // them as strings ("12400" + "0" = "124000"), inflating Current Value ~10× ($124M vs ~$9.7M).
+    const estimateValue = (inv: Investment) =>
+      inv.property ? estimatePropertyValue(inv.property) : num(inv.currentValue)
     // Current value: sum of estimated values for active (stabilized) properties
     const currentValue = investmentData
       .filter(inv => inv.dealStatus === 'STABILIZED')
@@ -377,8 +374,9 @@ export default function InvestorDashboard() {
     // Total current value (all FUNDED) for return calc: same formula as API (currentValue + distributions - invested)
     const fundedForReturn = investmentData.filter(inv => inv.fundingStatus === 'FUNDED')
     const totalCurrentValueAll = fundedForReturn.reduce((sum: number, inv: Investment) => {
-      const val = inv.currentValue ?? inv.property?.currentValue ?? estimateValue(inv)
-      return sum + (typeof val === 'number' ? val : 0)
+      // Equity basis (value − debt, entity share), computed server-side in /api/investors/properties.
+      const val = (inv as any).equityValue ?? estimateValue(inv)
+      return sum + num(val)
     }, 0)
     // Totals for FUNDED
     const totalFundedDebt = investmentData
@@ -398,13 +396,17 @@ export default function InvestorDashboard() {
     const totalEquity = totalEquityToday
 
     const totalDistributions = investmentData.reduce((sum, inv) =>
-      sum + (inv.distributions?.reduce((distSum, dist) => distSum + dist.amount, 0) ?? 0), 0
+      sum + (inv.distributions?.reduce((distSum, dist) => distSum + num(dist.amount), 0) ?? 0), 0
     )
     // Total return = current value + distributions - invested (consistent with API and reports)
     const totalReturn = totalCurrentValueAll + totalDistributions - totalInvestedOverview
     const activeInvestments = investmentData.filter(inv => inv.status === 'ACTIVE').length
-    const averageIRR = irrIncluded.length > 0
-      ? irrIncluded.reduce((sum, inv) => sum + (inv.irr ?? 0), 0) / irrIncluded.length
+    // Capital-weighted average of per-deal IRRs. Deals with no equity in (IRR undefined)
+    // are excluded — the old simple average counted them as "100%".
+    const irrWeighted = irrIncluded.filter(inv => inv.irr != null && num(inv.investmentAmount) > 0)
+    const irrWeight = irrWeighted.reduce((s, inv) => s + num(inv.investmentAmount), 0)
+    const averageIRR = irrWeight > 0
+      ? irrWeighted.reduce((sum, inv) => sum + num(inv.irr) * num(inv.investmentAmount), 0) / irrWeight
       : 0
     const totalProperties = investmentData.length
     const totalSquareFeet = investmentData.reduce((sum, inv) => sum + (inv.squareFeet || 0), 0)
@@ -414,8 +416,8 @@ export default function InvestorDashboard() {
 
     // Monthly Revenue (from stabilized, funded properties only) - sum of rent + other income
     const monthlyRevenue = stabilizedFunded.reduce((sum: number, inv: Investment) => {
-      const rent = inv.property?.monthlyRent || 0
-      const other = inv.property?.otherIncome || 0
+      const rent = num(inv.property?.monthlyRent)
+      const other = num(inv.property?.otherIncome)
       return sum + (rent + other)
     }, 0)
 
@@ -429,9 +431,9 @@ export default function InvestorDashboard() {
     // NOI aggregates (from stabilized, funded properties only)
     // Monthly NOI Before Debt = Revenue (rent + other income) - Operating Expenses
     const monthlyNOIBeforeDebt = stabilizedFunded.reduce((sum: number, inv: Investment) => {
-      const rent = inv.property?.monthlyRent || 0
-      const other = inv.property?.otherIncome || 0
-      const annualExp = inv.property?.annualExpenses || 0
+      const rent = num(inv.property?.monthlyRent)
+      const other = num(inv.property?.otherIncome)
+      const annualExp = num(inv.property?.annualExpenses)
       const monthlyExp = annualExp / 12
       return sum + Math.max((rent + other) - monthlyExp, 0)
     }, 0)
