@@ -18,14 +18,18 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     orderBy: [{ expenseDate: 'desc' }, { createdAt: 'desc' }],
   })
   const expenses = rows.map((r) => ({ ...r, amount: Number(r.amount) }))
-  const live = expenses.filter((e) => e.status !== 'CANCELLED')
+  // Totals count confirmed (PAID) rows only; unverified and pending amounts are
+  // reported separately so an unconfirmed figure never inflates "spent".
+  const paid = expenses.filter((e) => e.status === 'PAID')
   const byKind: Record<string, number> = {}
   const byCategory: Record<string, number> = {}
-  for (const e of live) {
+  for (const e of paid) {
     byKind[e.kind] = (byKind[e.kind] ?? 0) + e.amount
     if (e.kind !== 'INCOME') byCategory[e.category] = (byCategory[e.category] ?? 0) + e.amount
   }
-  const spend = live.filter((e) => e.kind !== 'INCOME').reduce((s, e) => s + e.amount, 0)
+  const spend = paid.filter((e) => e.kind !== 'INCOME').reduce((s, e) => s + e.amount, 0)
+  const sumWhere = (st: string) => expenses.filter((e) => e.status === st && e.kind !== 'INCOME').reduce((s, e) => s + e.amount, 0)
+  const live = expenses.filter((e) => e.status !== 'CANCELLED')
   return NextResponse.json({
     expenses,
     totals: {
@@ -34,6 +38,8 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
       byKind,
       byCategory,
       unverified: live.filter((e) => e.status === 'UNVERIFIED').length,
+      unverifiedAmount: sumWhere('UNVERIFIED'),
+      pendingAmount: sumWhere('PENDING'),
       missingReceipt: live.filter((e) => e.kind !== 'INCOME' && !e.receiptFileId && !e.receiptUrl).length,
     },
   })
