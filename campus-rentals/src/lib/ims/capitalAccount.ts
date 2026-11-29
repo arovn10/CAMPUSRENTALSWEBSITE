@@ -6,6 +6,7 @@ import {
   type AccountMetrics,
   type CashFlow,
 } from '@/lib/ims/metrics'
+import { estimatePropertyValue, propertyCurrentDebt, type ValuableProperty } from '@/lib/valuation'
 
 /**
  * Capital-account derivation — the single source of truth for an investor's
@@ -17,10 +18,19 @@ import {
  *  - Contributions: direct Investment.investmentAmount @ investmentDate, plus the
  *    investor's share of each EntityInvestment (owner contribution, dated at the
  *    entity's investment date).
- *  - Distributions: direct Distribution(userId) + EntityDistribution(userId).
- *    (WaterfallTierDistribution is intentionally NOT added — it is the detailed
- *    breakdown of the same money.)
- *  - Current value: property.currentValue × the investor's ownership fraction.
+ *  - Distributions: direct Distribution(userId) + EntityDistribution(userId)
+ *    + WaterfallTierDistribution(userId). The portal's waterfall engine writes ONLY
+ *    tier rows (never Distribution/EntityDistribution), so until 2026-11-28 every
+ *    waterfall payout — e.g. the $237,948 Freret refinance (Dec 2025) — was missing
+ *    from capital accounts, banking and statements. Tier rows are skipped when a
+ *    Distribution/EntityDistribution already exists for the same property + day
+ *    (imported data), so money is never counted twice.
+ *  - Current value: the investor's share of property EQUITY —
+ *      (NOI ÷ cap rate − current debt) × ownership fraction  (src/lib/valuation.ts).
+ *    Until 2026-11-28 this was gross property.currentValue × ownership, which ignored
+ *    the mortgage and overstated every position (and its MOIC/IRR) by the debt.
+ *    Under-construction deals are carried at contributed cost (no unrealized gain)
+ *    because NOI ÷ cap rate there is a stabilized projection, not a current value.
  */
 
 export interface LedgerEntry {
@@ -31,6 +41,9 @@ export interface LedgerEntry {
 
 export interface CapitalAccountDeal {
   propertyId: string
+  /** Investment or EntityInvestment id — what /investors/investments/[id] resolves. */
+  linkId: string | null
+  investmentDate: Date | null
   propertyName: string
   address: string | null
   dealStatus: string | null
@@ -54,7 +67,8 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     propertyName: string
     address: string | null
     dealStatus: string | null
-    propertyCurrentValue: number
+    property: ValuableProperty
+    linkId: string | null
     ownershipFraction: number
     contributions: CashFlow[]
     distributions: CashFlow[]
@@ -66,7 +80,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     address: string | null
     dealStatus: string | null
     currentValue: unknown
-  }): Acc => {
+  } & ValuableProperty): Acc => {
     let a = byProperty.get(p.id)
     if (!a) {
       a = {
@@ -74,7 +88,8 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
         propertyName: p.name,
         address: p.address,
         dealStatus: p.dealStatus,
-        propertyCurrentValue: Number(p.currentValue ?? 0),
+        property: p,
+        linkId: null,
         ownershipFraction: 0,
         contributions: [],
         distributions: [],
@@ -99,10 +114,42 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     dealCoveredInvestmentIds.add(ei.id)
     entityCoveredPropertyIds.add(ei.property.id)
     const a = ensure(ei.property)
+    a.linkId ??= ei.id
     a.ownershipFraction += Number(row.ownershipPercentage ?? 0) / 100
     const amount = Number(row.investmentAmount ?? 0)
     if (amount > 0) {
       a.contributions.push({ amount, date: ei.investmentDate ?? ei.createdAt })
+    }
+  }
+
+  // Look-through: deals owned by an LLC that THIS investor owns part of
+  // (e.g. Campus Rentals LLC holds 66.67% of 7313-15 Freret via Campus Rentals 2 LLC).
+  // Previously these positions were invisible on the investor's capital account.
+  const myEntityStakes = await prisma.entityOwner.findMany({
+    where: { userId, isActive: true },
+    select: { entityId: true, ownershipPercentage: true },
+  })
+  if (myEntityStakes.length) {
+    const stakeByEntity = new Map(myEntityStakes.map((st) => [st.entityId, Number(st.ownershipPercentage ?? 0) / 100]))
+    const nestedRows = await prisma.entityInvestmentOwner.findMany({
+      where: { investorEntityId: { in: Array.from(stakeByEntity.keys()) } },
+      include: { entityInvestment: { include: { property: true } } },
+    })
+    for (const row of nestedRows) {
+      const ei = row.entityInvestment
+      if (!ei?.property || !row.investorEntityId) continue
+      const stake = stakeByEntity.get(row.investorEntityId) ?? 0
+      if (stake <= 0) continue
+      dealCoveredInvestmentIds.add(ei.id)
+      entityCoveredPropertyIds.add(ei.property.id)
+      const a = ensure(ei.property)
+      a.linkId ??= ei.id
+      a.ownershipFraction += (Number(row.ownershipPercentage ?? 0) / 100) * stake
+      // Per-member contribution from the row's breakdown when recorded, else pro rata.
+      const items = Array.isArray(row.breakdown) ? (row.breakdown as any[]) : []
+      const mine = items.find((it) => it && String(it.id ?? '') === userId)
+      const amount = mine ? Number(mine.amount ?? 0) : Number(row.investmentAmount ?? 0) * stake
+      if (amount > 0) a.contributions.push({ amount, date: ei.investmentDate ?? ei.createdAt })
     }
   }
 
@@ -123,6 +170,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
       if (!ei.property) continue
       entityCoveredPropertyIds.add(ei.property.id)
       const a = ensure(ei.property)
+      a.linkId ??= ei.id
       a.ownershipFraction += ownerPct * (Number(ei.ownershipPercentage ?? 0) / 100)
       const share =
         totalEntityInvested > 0
@@ -151,6 +199,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
       continue
     }
     const a = ensure(inv.property)
+    a.linkId ??= inv.id
     a.ownershipFraction += Number(inv.ownershipPercentage ?? 0) / 100
     if (inv.investmentAmount != null) {
       a.contributions.push({
@@ -175,12 +224,42 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     a.distributions.push({ amount: Number(ed.amount), date: ed.distributionDate })
   }
 
+  // Batch-load active loans for every property in the account (one query).
+  const propertyIds = Array.from(byProperty.keys())
+  const loans = propertyIds.length
+    ? await prisma.propertyLoan.findMany({ where: { propertyId: { in: propertyIds }, isActive: true } })
+    : []
+  const loansByProperty = new Map<string, typeof loans>()
+  for (const l of loans) {
+    const list = loansByProperty.get(l.propertyId) || []
+    list.push(l)
+    loansByProperty.set(l.propertyId, list)
+  }
+
+  // 4) Waterfall tier payouts to this investor (the only rows the portal's waterfall writes).
+  const dayKey = (propertyId: string, d: Date) => `${propertyId}|${new Date(d).toISOString().slice(0, 10)}`
+  const recordedDays = new Set<string>()
+  for (const a of byProperty.values()) {
+    for (const d of a.distributions) recordedDays.add(dayKey(a.propertyId, d.date))
+  }
+  const tierPayouts = await prisma.waterfallTierDistribution.findMany({
+    where: { userId },
+    include: { waterfallTier: { include: { waterfallStructure: { include: { property: true } } } } },
+  })
+  for (const t of tierPayouts) {
+    const property = t.waterfallTier?.waterfallStructure?.property
+    if (!property) continue
+    if (recordedDays.has(dayKey(property.id, t.distributionDate))) continue
+    const a = ensure(property)
+    a.distributions.push({ amount: Number(t.distributionAmount), date: t.distributionDate })
+  }
+
   const accountFlows: AccountFlows[] = []
   const accounts: CapitalAccountDeal[] = Array.from(byProperty.values()).map((a) => {
     const flows: AccountFlows = {
       contributions: a.contributions,
       distributions: a.distributions,
-      currentValue: a.propertyCurrentValue * Math.min(Math.max(a.ownershipFraction, 0), 1),
+      currentValue: positionValue(a, loansByProperty.get(a.propertyId) || []),
       asOf,
     }
     accountFlows.push(flows)
@@ -189,8 +268,14 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
       ...a.contributions.map((c) => ({ type: 'CONTRIBUTION' as const, amount: c.amount, date: c.date })),
       ...a.distributions.map((d) => ({ type: 'DISTRIBUTION' as const, amount: d.amount, date: d.date })),
     ].sort((x, y) => new Date(y.date).getTime() - new Date(x.date).getTime())
+    const firstContribution = a.contributions.reduce<Date | null>(
+      (d, c) => (!d || c.date < d ? c.date : d),
+      null
+    )
     return {
       propertyId: a.propertyId,
+      linkId: a.linkId,
+      investmentDate: firstContribution,
       propertyName: a.propertyName,
       address: a.address,
       dealStatus: a.dealStatus,
@@ -202,4 +287,18 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
 
   const consolidated = consolidate(accountFlows)
   return { asOf, userId, consolidated, accounts }
+}
+
+
+/** Investor's share of property equity; under-construction deals held at cost. */
+function positionValue(
+  a: { property: ValuableProperty; dealStatus: string | null; ownershipFraction: number; contributions: CashFlow[] },
+  loans: Parameters<typeof propertyCurrentDebt>[1]
+): number {
+  if (a.dealStatus === 'UNDER_CONSTRUCTION') {
+    return a.contributions.reduce((s, c) => s + c.amount, 0)
+  }
+  const fraction = Math.min(Math.max(a.ownershipFraction, 0), 1)
+  const equity = Math.max(estimatePropertyValue(a.property) - propertyCurrentDebt(a.property, loans), 0)
+  return equity * fraction
 }

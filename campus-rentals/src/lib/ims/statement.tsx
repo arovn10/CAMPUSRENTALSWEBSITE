@@ -17,7 +17,7 @@ const usd = (n: number | null | undefined) =>
 const pct = (n: number | null | undefined) => (n == null ? '—' : `${(n * 100).toFixed(1)}%`)
 const mult = (n: number | null | undefined) => (n == null ? '—' : `${n.toFixed(2)}x`)
 const dateFmt = (d: Date | string) =>
-  new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+  new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
 
 const styles = StyleSheet.create({
   page: { padding: 40, fontSize: 10, color: '#1f2937', fontFamily: 'Helvetica' },

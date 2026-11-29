@@ -69,6 +69,26 @@ export async function GET(request: NextRequest) {
     for (const d of directDist) add(d.userId, d.distributionType, Number(d.amount))
     for (const d of entityDist) add(d.userId, d.distributionType, Number(d.amount))
 
+    // Waterfall payouts are recorded ONLY as tier rows by the portal's waterfall engine;
+    // without these, the Dec 2025 Freret refinance ($237,948.59) was missing from 2025 K-1
+    // allocations. Skip a tier row when the same investor already has a Distribution /
+    // EntityDistribution on that day (imported data), so nothing is counted twice.
+    const dayOf = (d: Date) => new Date(d).toISOString().slice(0, 10)
+    const [directDays, entityDays, tierRows] = await Promise.all([
+      prisma.distribution.findMany({ where: { distributionDate: { gte: start, lt: end } }, select: { userId: true, distributionDate: true } }),
+      prisma.entityDistribution.findMany({ where: { distributionDate: { gte: start, lt: end } }, select: { userId: true, distributionDate: true } }),
+      prisma.waterfallTierDistribution.findMany({
+        where: { distributionDate: { gte: start, lt: end }, userId: { not: null } },
+        select: { userId: true, distributionAmount: true, distributionType: true, distributionDate: true },
+      }),
+    ])
+    const recorded = new Set([...directDays, ...entityDays].map((d) => `${d.userId}|${dayOf(d.distributionDate)}`))
+    for (const t of tierRows) {
+      if (!t.userId || recorded.has(`${t.userId}|${dayOf(t.distributionDate)}`)) continue
+      const type = t.distributionType
+      add(t.userId, type, Number(t.distributionAmount))
+    }
+
     const userById = new Map(users.map((u) => [u.id, u]))
     const allocations = Array.from(byUser.values())
       .map((b) => {

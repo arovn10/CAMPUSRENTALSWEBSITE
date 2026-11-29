@@ -237,7 +237,7 @@ export async function POST(request: NextRequest) {
         entityInvestments: []
       }
       existing.totalOwnership += (investment.ownershipPercentage || 0)
-      existing.directInvestment += investment.investmentAmount
+      existing.directInvestment += Number(investment.investmentAmount ?? 0)
       investorMap.set(key, existing)
     }
 
@@ -288,7 +288,7 @@ export async function POST(request: NextRequest) {
         })
         // Use the actual investment amount contributed by this individual to the entity
         // The owner.investmentAmount field tracks the actual capital contributed
-        const actualContribution = owner.investmentAmount || 0
+        const actualContribution = Number(owner.investmentAmount ?? 0)
         
         console.log('Entity owner details:', {
           ownerName: owner.user?.firstName + ' ' + owner.user?.lastName,
@@ -385,19 +385,24 @@ export async function POST(request: NextRequest) {
     
     console.log('Previous distributions found:', previousDistributions.length)
     
-    // Calculate cumulative payouts per investor
+    // Capital already returned per investor = prior RETURN_OF_CAPITAL payouts on this structure,
+    // each row counted once. (Previously: every tier's payouts — including residual — were
+    // treated as returned capital, and re-counted once per prior distribution because the
+    // structure's full tier history was included under each distribution.)
     const cumulativePayouts = new Map()
-    
-    for (const distribution of previousDistributions) {
-      for (const tier of distribution.waterfallStructure.waterfallTiers) {
-        for (const tierDistribution of tier.tierDistributions) {
-          const userId = tierDistribution.userId
-          const currentPayout = cumulativePayouts.get(userId) || 0
-          cumulativePayouts.set(userId, currentPayout + tierDistribution.distributionAmount)
-        }
-      }
+    const priorRocRows = await prisma.waterfallTierDistribution.findMany({
+      where: {
+        distributionDate: { lt: new Date(body.distributionDate) },
+        waterfallTier: { waterfallStructureId: waterfallStructure.id, tierType: 'RETURN_OF_CAPITAL' },
+      },
+      select: { userId: true, distributionAmount: true },
+    })
+    for (const row of priorRocRows) {
+      if (!row.userId) continue
+      cumulativePayouts.set(row.userId, (cumulativePayouts.get(row.userId) || 0) + Number(row.distributionAmount))
     }
-    
+    void previousDistributions
+
     console.log('Cumulative payouts calculated for', cumulativePayouts.size, 'investors')
     
     console.log('Total investors found:', investorMap.size)

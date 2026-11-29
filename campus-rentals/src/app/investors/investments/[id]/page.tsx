@@ -2095,11 +2095,14 @@ export default function InvestmentDetailPage() {
     return `${value.toFixed(1)}%`
   }
 
+  // Investment/acquisition/loan dates are date-only values stored at UTC midnight.
+  // Formatting in the viewer's zone showed them a day early in the US (6/23 → 6/22).
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'long',
-      day: 'numeric'
+      day: 'numeric',
+      timeZone: 'UTC'
     })
   }
 

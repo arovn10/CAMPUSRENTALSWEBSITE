@@ -20,6 +20,13 @@ Add an entry below (newest first), then update any wiki page whose wrong/missing
 
 ## Incident log
 
+### INC-2026-11-28 — Investor dashboard showed $124M portfolio value; statements ignored debt
+
+- **Symptom:** Dashboard "Current Value" $124,446,700 on ~$9.7M of real estate; capital accounts/PDF statements showed MOICs ~11× and IRRs ~100%; Portfolio/Performance/Properties showed $0 for every LLC-held investor.
+- **Root causes:** (1) Prisma `Decimal` fields reach the browser as **strings** and the dashboard did `rent + otherIncome` → `"12400"+"0"="124000"`; (2) capital-account position value was gross `property.currentValue × ownership` — mortgage never subtracted; (3) `investments`/`stats` APIs read only direct `Investment` rows, but every holding is via Campus Rentals LLC; (4) proforma IRR solver capped at 100%; (5) two different valuations (stored vs NOI ÷ cap) on different pages.
+- **Fix (PR #24):** `src/lib/valuation.ts` is the single valuation (NOI ÷ cap rate, decided by Alec) with Decimal-safe `num()`; capital account = (value − current debt) × ownership, under-construction at cost; investments/stats rebuilt on `buildCapitalAccount`.
+- **Lessons:** never do arithmetic on API money fields without `num()`/`Number()` — `+` concatenates. Any new money metric must come from `valuation.ts` / `buildCapitalAccount`, not page-local math.
+
 ### INC-2026-07-13 — Deploy migrations silently never ran (months of drift)
 
 - **Symptom:** IMS phase 3-5 features (capital calls, documents/data rooms, e-sign) 500'd in prod; found during test-admin E2E.
