@@ -346,7 +346,7 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
       continue
     }
 
-    const pick = pickLeadUnit(available, state, neighbours(planned, 2), slot.role === 'feature' ? 'feature' : 'unit')
+    const pick = pickLeadUnit(available, state, neighbours(planned, 2), slot.role === 'feature' ? 'feature' : 'unit', slot.at)
     if (!pick) continue
     const { unit, p } = pick
     const urls = orderPhotos(await photosFor(pick), state, slot.role === 'feature' ? 6 : 10)

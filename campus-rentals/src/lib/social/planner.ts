@@ -22,10 +22,10 @@ import { prisma } from '@/lib/prisma'
 import type { Slot } from './campaign'
 
 export interface PlanState {
-  /** propertyId → time it last led a post (unit or feature slot). */
-  unitLastLed: Map<number, number>
-  /** 'unit' | 'feature' → propertyId → time it last led that kind of slot. */
-  unitLastLedByRole: Map<string, Map<number, number>>
+  /** propertyId → every time it led a post (unit or feature), past or scheduled. */
+  unitLedTimes: Map<number, number[]>
+  /** 'unit' | 'feature' → propertyId → every time it led that kind of slot. */
+  unitLedTimesByRole: Map<string, Map<number, number[]>>
   /** propertyId → rent shown the last time it led a post. */
   unitLastRent: Map<number, number>
   /** photo URL → last time used anywhere. */
@@ -58,8 +58,8 @@ export async function loadPlanState(): Promise<PlanState> {
   })
 
   const state: PlanState = {
-    unitLastLed: new Map(),
-    unitLastLedByRole: new Map([['unit', new Map()], ['feature', new Map()]]),
+    unitLedTimes: new Map(),
+    unitLedTimesByRole: new Map([['unit', new Map()], ['feature', new Map()]]),
     unitLastRent: new Map(),
     photoLastUsed: new Map(),
     coverLastUsed: new Map(),
@@ -84,8 +84,9 @@ export async function loadPlanState(): Promise<PlanState> {
     const ids = (p.sourceRef ?? '').split(',').map(Number).filter(Number.isFinite)
     const role = p.sourceKey.match(/:(unit|feature):/)?.[1]
     if (ids.length === 1 && role) {
-      state.unitLastLed.set(ids[0], t)
-      state.unitLastLedByRole.get(role)?.set(ids[0], t)
+      pushTime(state.unitLedTimes, ids[0], t)
+      const byRole = state.unitLedTimesByRole.get(role)
+      if (byRole) pushTime(byRole, ids[0], t)
       const rent = p.caption.match(/\$([\d,]+)\/month/)
       if (rent) state.unitLastRent.set(ids[0], Number(rent[1].replace(/,/g, '')))
     }
@@ -119,34 +120,51 @@ export function recordPlanned(
   const opening = caption.split('\n')[0]?.trim()
   if (opening) state.openings.push(opening)
   if (led) {
-    state.unitLastLed.set(led.propertyId, t)
-    state.unitLastLedByRole.get(led.role)?.set(led.propertyId, t)
+    pushTime(state.unitLedTimes, led.propertyId, t)
+    const byRole = state.unitLedTimesByRole.get(led.role)
+    if (byRole) pushTime(byRole, led.propertyId, t)
     state.unitLastRent.set(led.propertyId, led.rent)
   }
 }
 
+function pushTime(m: Map<number, number[]>, id: number, t: number): void {
+  const arr = m.get(id)
+  if (arr) arr.push(t)
+  else m.set(id, [t])
+}
+
+/** Distance from `at` to the nearest of `times` (past or future); Infinity if none. */
+function nearest(times: number[] | undefined, at: number): number {
+  if (!times || times.length === 0) return Infinity
+  return Math.min(...times.map((t) => Math.abs(t - at)))
+}
+
 /**
- * The unit to lead a slot: the one that led THIS kind of slot longest ago
- * (so every unit gets Monday full-listing posts, not just Wednesday features —
- * plain overall recency let 5 units fall into a fixed Mon/Wed parity), then
- * the one featured longest ago overall. Units in `excludeIds` (the
- * neighbouring slots) are skipped, so no unit shows up twice in a row.
- * Ties keep campaign order.
+ * The unit to lead a slot at `at`: the one whose nearest post of THIS kind
+ * (Monday listing vs Wednesday feature), past OR already scheduled, is
+ * furthest away — then the same over all its posts. Counting scheduled drafts
+ * matters when one slot is refilled mid-plan (2026-11-28: refilling Monday
+ * picked the unit just posted, because later drafts made every other unit look
+ * "recent"). Per-role keeps every unit getting full Monday listings. Units in
+ * `excludeIds` (neighbouring slots) are skipped. Ties keep campaign order.
  */
 export function pickLeadUnit<T extends { unit: { propertyId: number } }>(
   available: T[],
   state: PlanState,
   excludeIds: number[],
   role: 'unit' | 'feature',
+  at: Date,
 ): T | null {
   const pool = available.filter((a) => !excludeIds.includes(a.unit.propertyId))
   const from = pool.length > 0 ? pool : available
-  const byRole = state.unitLastLedByRole.get(role) ?? new Map<number, number>()
+  const byRole = state.unitLedTimesByRole.get(role) ?? new Map<number, number[]>()
+  const t = at.getTime()
   let best: T | null = null
-  let bestKey: [number, number] = [Infinity, Infinity]
+  let bestKey: [number, number] = [-1, -1]
   for (const a of from) {
-    const key: [number, number] = [byRole.get(a.unit.propertyId) ?? NEVER, state.unitLastLed.get(a.unit.propertyId) ?? NEVER]
-    if (key[0] < bestKey[0] || (key[0] === bestKey[0] && key[1] < bestKey[1])) {
+    const id = a.unit.propertyId
+    const key: [number, number] = [nearest(byRole.get(id), t), nearest(state.unitLedTimes.get(id), t)]
+    if (key[0] > bestKey[0] || (key[0] === bestKey[0] && key[1] > bestKey[1])) {
       best = a
       bestKey = key
     }
@@ -230,14 +248,16 @@ export function mardiGras(year: number): Date {
  * One line of seasonal context for a slot date, or null. Calendar-based and
  * deliberately general — no exam dates or school events are asserted.
  */
-export function seasonalLine(at: Date): string | null {
+export function seasonalLine(at: Date, many = false): string | null {
   const y = at.getUTCFullYear(), mo = at.getUTCMonth() + 1, d = at.getUTCDate()
   const fat = mardiGras(y)
   const carnivalStart = Date.UTC(y, 0, 6) // Twelfth Night
   if (at.getTime() >= carnivalStart && at.getTime() <= fat.getTime() + 86_400_000 && mo <= 3) {
     return 'Happy Carnival season from Campus Rentals.'
   }
-  if (mo === 12 && d <= 14) return 'Sorting out housing before the break? This one is worth a look.'
+  if (mo === 12 && d <= 14) {
+    return many ? 'Sorting out housing before the break? Start here.' : 'Sorting out housing before the break? This one is worth a look.'
+  }
   if ((mo === 12 && d >= 15) || (mo === 1 && d <= 5)) return 'Away for the break? Tour requests still go through campusrentalsllc.com.'
   return null
 }
@@ -308,7 +328,7 @@ export function plannedLineupCaption(
     `The ${moveInLabel} lineup, as of this week: ${homes}.`,
   ]
   const lines = units.map((u) => `${u.address} — ${u.bedrooms} bd / ${u.bathrooms} ba — ${money(u.price)}/month`)
-  return [pickOpening(variants, state), lines.join('\n'), seasonalLine(at), 'Tours and applications through campusrentalsllc.com.']
+  return [pickOpening(variants, state), lines.join('\n'), seasonalLine(at, true), 'Tours and applications through campusrentalsllc.com.']
     .filter(Boolean)
     .join('\n\n')
 }
