@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ABODE_API_BASE_URL } from '@/lib/apiConfig';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 /**
  * Lead capture proxy → Abodingo backend (public endpoints).
  * - type "tour"    → POST /api/property-tours/create

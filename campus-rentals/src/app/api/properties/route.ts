@@ -20,6 +20,11 @@ import {
 import { getPropertyPhoto } from '@/utils/propertyPhotos';
 import { getCoordinates } from '@/utils/coordinateCache';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 // Enhanced Photo interface with cached path
 interface CachedPhoto extends Photo {
   cachedPath?: string;

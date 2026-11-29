@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth'
 import { buildCapitalAccount, buildFirmCapitalAccount } from '@/lib/ims/capitalAccount'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+
 export const dynamic = 'force-dynamic'
 
 /**
@@ -24,21 +28,12 @@ export async function GET(request: NextRequest) {
   const userId = isAdmin && requestedUserId ? requestedUserId : auth.id
 
   try {
-    if (isAdmin && new URL(request.url).searchParams.get('debug') === '1') {
-      const { prisma } = await import('@/lib/prisma')
-      const rows = await prisma.entityInvestmentOwner.findMany({ where: { userId } })
-      const dists = await prisma.entityDistribution.findMany({ where: { userId } })
-      return NextResponse.json(
-        { pid: process.pid, uptime: process.uptime(), db: (process.env.DATABASE_URL || '').replace(/\/\/[^@]*@/, '//***@').slice(0, 80), rows, dists },
-        { headers: { 'Cache-Control': 'no-store' } }
-      )
-    }
     // An admin with no ?userId gets the firm-wide book (all investors merged per deal);
     // admins rarely hold personal positions, so their own account was always empty.
     const payload = auth.role === 'ADMIN' && !requestedUserId
       ? await buildFirmCapitalAccount()
       : await buildCapitalAccount(userId)
-    return NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store', 'x-pid': String(process.pid) } })
+    return NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     console.error('[capital-account] failed:', error)
     return NextResponse.json(

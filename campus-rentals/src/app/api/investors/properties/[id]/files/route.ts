@@ -4,6 +4,11 @@ import { prisma } from '@/lib/prisma';
 import { investorS3Service } from '@/lib/investorS3Service';
 import { saveDealFile } from '@/lib/dealFileStorage';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 // GET - Get all files and folders for a property/deal
 export async function GET(
   request: NextRequest,

@@ -9,6 +9,11 @@ import {
   Photo
 } from '@/utils/api';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 // Local photo mapping for fallback
 const LOCAL_PROPERTY_PHOTOS: { [key: number]: string[] } = {
   1: ['https://abodebucket.s3.us-east-2.amazonaws.com/uploads/350A9684-5FDB-404A-8321-CC371FA823A3.jpg'],

@@ -3,6 +3,11 @@ import crypto from 'crypto';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 const execAsync = promisify(exec);
 
 // GitHub webhook secret — must be configured; no insecure default.

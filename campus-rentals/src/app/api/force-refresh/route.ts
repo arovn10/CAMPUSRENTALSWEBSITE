@@ -23,6 +23,11 @@ import {
 import fs from 'fs';
 import path from 'path';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 // Manual geocoding coordinates for New Orleans properties (fallback)
 const NEW_ORLEANS_COORDINATES: Record<string, { lat: number; lng: number }> = {
   // Joseph Street properties

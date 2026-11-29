@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
 import { Resend } from 'resend';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 // The key is supplied by the environment (see .env on the host) — never committed to the repo.
 // Constructed inside the handler, not at module scope: the Resend SDK throws on
 // an empty key, and at module scope that throw happens while Next collects page

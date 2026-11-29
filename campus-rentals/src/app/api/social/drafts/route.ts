@@ -5,6 +5,10 @@ import { requireSocialReviewer, errorResponse } from '@/lib/social/guard'
 import { validateCaption } from '@/lib/social/compliance'
 import { generateDrafts } from '@/lib/social/candidates'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 

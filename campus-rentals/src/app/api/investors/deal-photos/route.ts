@@ -3,6 +3,11 @@ import { requireAuth } from '@/lib/auth'
 import { investorS3Service } from '@/lib/investorS3Service'
 import { prisma } from '@/lib/prisma'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 /**
  * GET /api/investors/deal-photos?investmentId=xxx
  * Get all photos for a specific investment/deal

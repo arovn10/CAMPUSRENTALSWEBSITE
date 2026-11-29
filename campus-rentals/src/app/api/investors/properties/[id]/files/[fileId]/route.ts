@@ -4,6 +4,11 @@ import { prisma } from '@/lib/prisma';
 import { investorS3Service } from '@/lib/investorS3Service';
 import { isLocalPath } from '@/lib/dealFileStorage';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 async function checkDealFileAccess(fileId: string, propertyId: string, user: { id: string; role: string; email: string }) {
   const file = await prisma.dealFile.findUnique({
     where: { id: fileId },

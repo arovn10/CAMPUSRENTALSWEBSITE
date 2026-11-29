@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { query, queryOne } from '@/lib/db';
 import { requireAuth } from '@/lib/auth';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 // GET /api/investors/crm/deals - Fetch all deals from investments (same source as investor dashboard)
 // Auto-creates deals from investments if they don't exist, assigns to New Orleans pipeline
 export async function GET(request: NextRequest) {

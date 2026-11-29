@@ -5,6 +5,11 @@ import { deleteDocumentFile } from '@/lib/documentStorage'
 import { join } from 'path'
 import { unlink } from 'fs/promises'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 /**
  * GET /api/investors/documents/[id]
  * Return one document (metadata). Access same as list.

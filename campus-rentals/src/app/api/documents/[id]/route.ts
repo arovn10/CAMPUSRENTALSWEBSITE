@@ -11,6 +11,11 @@ import {
   readDocumentFile,
 } from '@/lib/documentStorage'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 async function loadAuthorizedDocument(request: NextRequest, id: string) {
   const user = await requireAuth(request)
   if (!user) {

@@ -8,6 +8,11 @@ import {
 import fs from 'fs';
 import path from 'path';
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+export const dynamic = 'force-dynamic'
+
 async function requireStaff(request: NextRequest) {
   const user = await requireAuth(request);
   if (!user || (user.role !== 'ADMIN' && user.role !== 'MANAGER')) {

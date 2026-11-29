@@ -5,6 +5,10 @@ import { buildCapitalAccount } from '@/lib/ims/capitalAccount'
 import { renderStatementPdf, type StatementInfo } from '@/lib/ims/statement'
 import { currentQuarterLabel } from '@/lib/ims/periods'
 
+// Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
+// route handlers never serve stale DB reads.
+export const fetchCache = 'force-no-store'
+
 export const dynamic = 'force-dynamic'
 // @react-pdf/renderer needs the Node runtime (not Edge).
 export const runtime = 'nodejs'
