@@ -18,9 +18,13 @@ import { estimatePropertyValue, propertyCurrentDebt, type ValuableProperty } fro
  *  - Contributions: direct Investment.investmentAmount @ investmentDate, plus the
  *    investor's share of each EntityInvestment (owner contribution, dated at the
  *    entity's investment date).
- *  - Distributions: direct Distribution(userId) + EntityDistribution(userId).
- *    (WaterfallTierDistribution is intentionally NOT added — it is the detailed
- *    breakdown of the same money.)
+ *  - Distributions: direct Distribution(userId) + EntityDistribution(userId)
+ *    + WaterfallTierDistribution(userId). The portal's waterfall engine writes ONLY
+ *    tier rows (never Distribution/EntityDistribution), so until 2026-11-28 every
+ *    waterfall payout — e.g. the $237,948 Freret refinance (Dec 2025) — was missing
+ *    from capital accounts, banking and statements. Tier rows are skipped when a
+ *    Distribution/EntityDistribution already exists for the same property + day
+ *    (imported data), so money is never counted twice.
  *  - Current value: the investor's share of property EQUITY —
  *      (NOI ÷ cap rate − current debt) × ownership fraction  (src/lib/valuation.ts).
  *    Until 2026-11-28 this was gross property.currentValue × ownership, which ignored
@@ -118,6 +122,37 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     }
   }
 
+  // Look-through: deals owned by an LLC that THIS investor owns part of
+  // (e.g. Campus Rentals LLC holds 66.67% of 7313-15 Freret via Campus Rentals 2 LLC).
+  // Previously these positions were invisible on the investor's capital account.
+  const myEntityStakes = await prisma.entityOwner.findMany({
+    where: { userId, isActive: true },
+    select: { entityId: true, ownershipPercentage: true },
+  })
+  if (myEntityStakes.length) {
+    const stakeByEntity = new Map(myEntityStakes.map((st) => [st.entityId, Number(st.ownershipPercentage ?? 0) / 100]))
+    const nestedRows = await prisma.entityInvestmentOwner.findMany({
+      where: { investorEntityId: { in: Array.from(stakeByEntity.keys()) } },
+      include: { entityInvestment: { include: { property: true } } },
+    })
+    for (const row of nestedRows) {
+      const ei = row.entityInvestment
+      if (!ei?.property || !row.investorEntityId) continue
+      const stake = stakeByEntity.get(row.investorEntityId) ?? 0
+      if (stake <= 0) continue
+      dealCoveredInvestmentIds.add(ei.id)
+      entityCoveredPropertyIds.add(ei.property.id)
+      const a = ensure(ei.property)
+      a.linkId ??= ei.id
+      a.ownershipFraction += (Number(row.ownershipPercentage ?? 0) / 100) * stake
+      // Per-member contribution from the row's breakdown when recorded, else pro rata.
+      const items = Array.isArray(row.breakdown) ? (row.breakdown as any[]) : []
+      const mine = items.find((it) => it && String(it.id ?? '') === userId)
+      const amount = mine ? Number(mine.amount ?? 0) : Number(row.investmentAmount ?? 0) * stake
+      if (amount > 0) a.contributions.push({ amount, date: ei.investmentDate ?? ei.createdAt })
+    }
+  }
+
   const ownerStakes = await prisma.entityOwner.findMany({
     where: { userId },
     include: {
@@ -199,6 +234,24 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     const list = loansByProperty.get(l.propertyId) || []
     list.push(l)
     loansByProperty.set(l.propertyId, list)
+  }
+
+  // 4) Waterfall tier payouts to this investor (the only rows the portal's waterfall writes).
+  const dayKey = (propertyId: string, d: Date) => `${propertyId}|${new Date(d).toISOString().slice(0, 10)}`
+  const recordedDays = new Set<string>()
+  for (const a of byProperty.values()) {
+    for (const d of a.distributions) recordedDays.add(dayKey(a.propertyId, d.date))
+  }
+  const tierPayouts = await prisma.waterfallTierDistribution.findMany({
+    where: { userId },
+    include: { waterfallTier: { include: { waterfallStructure: { include: { property: true } } } } },
+  })
+  for (const t of tierPayouts) {
+    const property = t.waterfallTier?.waterfallStructure?.property
+    if (!property) continue
+    if (recordedDays.has(dayKey(property.id, t.distributionDate))) continue
+    const a = ensure(property)
+    a.distributions.push({ amount: Number(t.distributionAmount), date: t.distributionDate })
   }
 
   const accountFlows: AccountFlows[] = []

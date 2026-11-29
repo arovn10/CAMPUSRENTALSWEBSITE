@@ -94,7 +94,7 @@ export async function GET(request: NextRequest) {
           }
         }
         
-        breakdownByTier[tierName].totalAmount += tierDistribution.distributionAmount
+        breakdownByTier[tierName].totalAmount += Number(tierDistribution.distributionAmount) // Decimal → string; `+=` concatenated
         
         if (tierDistribution.entityInvestment) {
           // Entity distribution
@@ -102,11 +102,11 @@ export async function GET(request: NextRequest) {
           const existingEntity = breakdownByTier[tierName].entities.find((e: any) => e.name === entityName)
           
           if (existingEntity) {
-            existingEntity.amount += tierDistribution.distributionAmount
+            existingEntity.amount += Number(tierDistribution.distributionAmount)
           } else {
             breakdownByTier[tierName].entities.push({
               name: entityName,
-              amount: tierDistribution.distributionAmount,
+              amount: Number(tierDistribution.distributionAmount),
               ownershipPercentage: tierDistribution.entityInvestment.ownershipPercentage
             })
           }
@@ -114,7 +114,7 @@ export async function GET(request: NextRequest) {
           entityBreakdown.push({
             tier: tierName,
             entity: entityName,
-            amount: tierDistribution.distributionAmount,
+            amount: Number(tierDistribution.distributionAmount),
             ownershipPercentage: tierDistribution.entityInvestment.ownershipPercentage
           })
         } else if (tierDistribution.user) {
@@ -123,7 +123,7 @@ export async function GET(request: NextRequest) {
           const existingInvestor = breakdownByTier[tierName].investors.find((i: any) => i.name === investorName)
           
           if (existingInvestor) {
-            existingInvestor.amount += tierDistribution.distributionAmount
+            existingInvestor.amount += Number(tierDistribution.distributionAmount)
           } else {
             breakdownByTier[tierName].investors.push({
               name: investorName,
