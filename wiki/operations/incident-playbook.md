@@ -20,6 +20,11 @@ Add an entry below (newest first), then update any wiki page whose wrong/missing
 
 ## Incident log
 
+### INC-2026-11-28b — Overlapping deploys clobbered each other
+
+- **Symptom:** Merging two PRs back-to-back started two `Auto Deploy Check` runs at once; the second failed with `ENOENT rename .next/export/500.html`.
+- **Fix:** `concurrency: { group: lightsail-deploy, cancel-in-progress: false }` in `main.yml` — deploys queue. Re-running the failed run recovered it. (The "Dynamic server usage" lines in build logs are normal noise, not the failure.)
+
 ### INC-2026-11-28 — Investor dashboard showed $124M portfolio value; statements ignored debt
 
 - **Symptom:** Dashboard "Current Value" $124,446,700 on ~$9.7M of real estate; capital accounts/PDF statements showed MOICs ~11× and IRRs ~100%; Portfolio/Performance/Properties showed $0 for every LLC-held investor.
