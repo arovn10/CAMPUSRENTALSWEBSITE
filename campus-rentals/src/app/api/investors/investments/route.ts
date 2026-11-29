@@ -110,7 +110,7 @@ export async function GET(request: NextRequest) {
     try {
       console.log('[INVESTORS/INVESTMENTS] Response summary', JSON.stringify({ count: formattedInvestments.length, totalAmount: formattedInvestments.reduce((s, i: any) => s + (i.investmentAmount || 0), 0) }))
     } catch {}
-    return NextResponse.json(formattedInvestments)
+    return NextResponse.json(formattedInvestments, { headers: { 'x-pid': String(process.pid) } })
   } catch (error) {
     console.error('Error fetching investments:', error)
     return NextResponse.json(
