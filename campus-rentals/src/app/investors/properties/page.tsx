@@ -22,16 +22,17 @@ export default function InvestorsPropertiesPage() {
 
   useEffect(() => {
     const token = typeof window !== 'undefined' ? sessionStorage.getItem('authToken') || sessionStorage.getItem('token') : null
-    if (!token) {
-      setLoading(false)
-      return
-    }
 
     const load = async () => {
       try {
         setLoading(true)
-        const res = await fetch('/api/investors/investments', {
-          headers: { Authorization: `Bearer ${token}` },
+        // /api/investors/properties returns every deal for admins and the investor's own
+        // (direct + entity look-through) deals otherwise. The previous source,
+        // /api/investors/investments, only lists the signed-in user's personal capital
+        // positions, so admins and entity-only investors saw "No properties".
+        const res = await fetch('/api/investors/properties', {
+          credentials: 'include',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
         })
         if (!res.ok) {
           setProperties([])
@@ -42,15 +43,16 @@ export default function InvestorsPropertiesPage() {
         const byId = new Map<string, PropertyItem>()
         list.forEach((inv: any) => {
           const p = inv.property
-          if (p?.id && !byId.has(p.id)) {
-            byId.set(p.id, {
-              id: p.id,
-              name: p.name || 'Unknown',
-              address: p.address || null,
+          const id = p?.id || inv.propertyId
+          if (id && !byId.has(id)) {
+            byId.set(id, {
+              id,
+              name: p?.name || inv.propertyName || 'Unknown',
+              address: p?.address || inv.propertyAddress || null,
             })
           }
         })
-        setProperties(Array.from(byId.values()))
+        setProperties(Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name)))
       } catch {
         setProperties([])
       } finally {

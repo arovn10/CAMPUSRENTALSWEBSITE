@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { buildCapitalAccount } from '@/lib/ims/capitalAccount'
+import { buildCapitalAccount, buildFirmCapitalAccount } from '@/lib/ims/capitalAccount'
 
 export async function POST(request: NextRequest) {
   try {
@@ -76,7 +76,8 @@ export async function GET(request: NextRequest) {
     // Positions come from the capital-account engine (direct + entity-held), so Portfolio,
     // Performance and Properties match the Capital Account page and PDF statements.
     // Previously this read only direct Investment rows → $0 for LLC-held investors.
-    const account = await buildCapitalAccount(user.id)
+    // Admins see the firm-wide book (all investors merged per deal); everyone else their own.
+    const account = user.role === 'ADMIN' ? await buildFirmCapitalAccount() : await buildCapitalAccount(user.id)
     const formattedInvestments = account.accounts.map((acc) => {
       const m = acc.metrics
       const distributions = acc.ledger.filter((l) => l.type === 'DISTRIBUTION')

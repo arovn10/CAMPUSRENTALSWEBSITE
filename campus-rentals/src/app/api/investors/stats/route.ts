@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAuth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { buildCapitalAccount } from '@/lib/ims/capitalAccount'
+import { buildCapitalAccount, buildFirmCapitalAccount } from '@/lib/ims/capitalAccount'
 
 export async function GET(request: NextRequest) {
   try {
@@ -16,7 +16,8 @@ export async function GET(request: NextRequest) {
     // Same engine as the Capital Account page and PDF statements, so every screen agrees.
     // (Previously only direct Investment rows counted — anyone holding through an LLC,
     // which is every current investor, saw $0 here.)
-    const account = await buildCapitalAccount(user.id)
+    // Admins see the firm-wide book (all investors merged per deal); everyone else their own.
+    const account = user.role === 'ADMIN' ? await buildFirmCapitalAccount() : await buildCapitalAccount(user.id)
     const c = account.consolidated
     const totalInvested = c.totalContributed
     const totalCurrentValue = c.currentValue

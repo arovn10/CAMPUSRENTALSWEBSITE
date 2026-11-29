@@ -302,3 +302,58 @@ function positionValue(
   const equity = Math.max(estimatePropertyValue(a.property) - propertyCurrentDebt(a.property, loans), 0)
   return equity * fraction
 }
+
+/**
+ * Firm-wide view for admins: every investor's capital account merged per property.
+ * Admin users usually hold no personal positions, so the per-user engine gave them
+ * an empty Portfolio / Performance / Analytics / Properties screen. Summing every
+ * natural-person investor's look-through account reproduces total investor capital
+ * per deal on the same basis (contributions, distributions, equity value, XIRR).
+ */
+export async function buildFirmCapitalAccount(): Promise<CapitalAccountPayload> {
+  const asOf = new Date()
+  const [direct, eio, eo] = await Promise.all([
+    prisma.investment.findMany({ select: { userId: true } }),
+    prisma.entityInvestmentOwner.findMany({ where: { userId: { not: null } }, select: { userId: true } }),
+    prisma.entityOwner.findMany({ where: { userId: { not: null } }, select: { userId: true } }),
+  ])
+  const userIds = Array.from(
+    new Set([...direct, ...eio, ...eo].map((r: any) => r.userId).filter(Boolean) as string[])
+  )
+  const payloads = await Promise.all(userIds.map((id) => buildCapitalAccount(id)))
+
+  type Merge = { deal: CapitalAccountDeal; flows: AccountFlows }
+  const byProperty = new Map<string, Merge>()
+  for (const p of payloads) {
+    for (const acc of p.accounts) {
+      const contributions = acc.ledger.filter((l) => l.type === 'CONTRIBUTION').map((l) => ({ amount: l.amount, date: new Date(l.date) }))
+      const distributions = acc.ledger.filter((l) => l.type === 'DISTRIBUTION').map((l) => ({ amount: l.amount, date: new Date(l.date) }))
+      const existing = byProperty.get(acc.propertyId)
+      if (!existing) {
+        byProperty.set(acc.propertyId, {
+          deal: { ...acc, ledger: [...acc.ledger] },
+          flows: { contributions, distributions, currentValue: acc.metrics.currentValue, asOf },
+        })
+      } else {
+        existing.flows.contributions.push(...contributions)
+        existing.flows.distributions.push(...distributions)
+        existing.flows.currentValue += acc.metrics.currentValue
+        existing.deal.ledger.push(...acc.ledger)
+        existing.deal.ownershipPercent = Math.round((existing.deal.ownershipPercent + acc.ownershipPercent) * 100) / 100
+        if (acc.investmentDate && (!existing.deal.investmentDate || acc.investmentDate < existing.deal.investmentDate)) {
+          existing.deal.investmentDate = acc.investmentDate
+        }
+      }
+    }
+  }
+  const accountFlows: AccountFlows[] = []
+  const accounts = Array.from(byProperty.values()).map(({ deal, flows }) => {
+    accountFlows.push(flows)
+    return {
+      ...deal,
+      ledger: deal.ledger.sort((x, y) => new Date(y.date).getTime() - new Date(x.date).getTime()),
+      metrics: computeAccountMetrics(flows),
+    }
+  })
+  return { asOf, userId: 'FIRM', consolidated: consolidate(accountFlows), accounts }
+}
