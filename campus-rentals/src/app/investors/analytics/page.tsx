@@ -79,7 +79,11 @@ export default function AnalyticsPage() {
     }
     const distBars = Array.from(byMonth.entries())
       .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([k, v]) => ({ label: k.slice(2).replace('-', "/"), value: v }))
+      // k is YYYY-MM → "Apr '23"
+      .map(([k, v]) => ({
+        label: `${new Date(`${k}-01T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })} '${k.slice(2, 4)}`,
+        value: v,
+      }))
 
     // Value-creation bridge: Contributed → +gain → Total value.
     const c = data.consolidated

@@ -268,7 +268,7 @@ export default function InvestorsLayout({
       </aside>
 
       {/* Main content - pt-14 for mobile header; lg: no top padding, sidebar offset */}
-      <main className="flex-1 min-h-screen pt-14 lg:pt-0 lg:pl-60">
+      <main className="flex-1 min-w-0 min-h-screen pt-14 lg:pt-0 lg:pl-60">
         <div className="p-4 sm:p-6 lg:p-8 min-w-0 max-w-full">{children}</div>
       </main>
     </div>

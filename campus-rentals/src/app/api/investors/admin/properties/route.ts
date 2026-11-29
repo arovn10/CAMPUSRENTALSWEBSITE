@@ -100,6 +100,7 @@ export async function POST(request: NextRequest) {
               currentBalance: Number(l.currentBalance ?? l.originalAmount) || 0,
               interestRate: num(l.interestRate) ?? null,
               loanDate: date(l.loanDate) ?? null,
+              balanceAsOf: date(l.balanceAsOf) ?? new Date(),
               maturityDate: date(l.maturityDate) ?? null,
               monthlyPayment: num(l.monthlyPayment) ?? null,
               loanType: l.loanType || null,
