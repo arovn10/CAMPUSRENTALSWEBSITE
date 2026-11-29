@@ -148,6 +148,9 @@ export default function InvestorDashboard() {
   })
   const [loading, setLoading] = useState(true)
   const [recentActivity, setRecentActivity] = useState<ActivityEntry[]>([])
+  // Headline numbers come from the capital-account engine so Overview, Banking and
+  // Capital Account always agree (contributions, distributions, equity value, XIRR).
+  const [ledgerTotals, setLedgerTotals] = useState<{ contributed: number; distributed: number; unreturned: number; value: number; irr: number | null } | null>(null)
   const [showInvestedBreakdown, setShowInvestedBreakdown] = useState(false)
   const [investedBreakdown, setInvestedBreakdown] = useState<{ property: string; amount: number }[]>([])
   // Legacy: keep a single "overview" view so any stray reference to activeView (e.g. from sessionStorage or links) does not throw
@@ -191,6 +194,16 @@ export default function InvestorDashboard() {
         )
         entries.sort((x, y) => new Date(y.date).getTime() - new Date(x.date).getTime())
         if (!cancelled) setRecentActivity(entries.slice(0, 6))
+        const c = data.consolidated
+        if (c && !cancelled) {
+          setLedgerTotals({
+            contributed: Number(c.totalContributed ?? 0),
+            distributed: Number(c.totalDistributed ?? 0),
+            unreturned: Number(c.unreturnedCapital ?? 0),
+            value: Number(c.currentValue ?? 0),
+            irr: c.irr != null ? Number(c.irr) * 100 : null,
+          })
+        }
       } catch {
         // Non-fatal — the feed simply stays hidden
       }
@@ -527,15 +540,7 @@ export default function InvestorDashboard() {
           <div
             role="button"
             tabIndex={0}
-            onClick={() => {
-              const breakdown = investments
-                .filter(inv => inv.fundingStatus === 'FUNDED')
-                .map(inv => ({ property: inv.propertyName || inv.name || 'Deal', amount: inv.investmentAmount || 0 }))
-                .filter(item => (item.amount || 0) > 0)
-                .sort((a, b) => b.amount - a.amount)
-              setInvestedBreakdown(breakdown)
-              setShowInvestedBreakdown(true)
-            }}
+            onClick={() => router.push('/investors/cash-flows?view=contributions')}
             onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLElement).click()}
             className="bg-white rounded-2xl p-5 sm:p-6 shadow-soft ring-1 ring-ink-900/5 hover:shadow-lift transition-all cursor-pointer"
           >
@@ -545,45 +550,45 @@ export default function InvestorDashboard() {
               </div>
               <span className="text-xs font-medium uppercase tracking-[0.15em] text-ink-500">Total Invested</span>
             </div>
-            <p className="text-2xl sm:text-3xl font-semibold text-ink-900">{formatCurrency(stats.totalInvested)}</p>
+            <p className="text-2xl sm:text-3xl font-semibold text-ink-900">{formatCurrency(ledgerTotals ? ledgerTotals.contributed : stats.totalInvested)}</p>
             <p className="text-sm text-ink-500 font-medium mt-1">
-              {formatCurrency(investments
+              {formatCurrency(ledgerTotals ? ledgerTotals.unreturned : investments
                 .filter(inv => inv.fundingStatus === 'FUNDED')
                 .reduce((s, inv) => s + Math.max(num(inv.investmentAmount) - num((inv as any).capitalReturned), 0), 0))} not yet returned
             </p>
           </div>
 
-          <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-soft ring-1 ring-ink-900/5">
+          <div role="button" tabIndex={0} onClick={() => router.push('/investors/properties')} onKeyDown={(e) => e.key === 'Enter' && router.push('/investors/properties')} className="bg-white rounded-2xl p-5 sm:p-6 shadow-soft ring-1 ring-ink-900/5 hover:shadow-lift transition-all cursor-pointer">
             <div className="flex items-center gap-3 mb-3">
               <div className="p-2 bg-accent/10 rounded-xl">
                 <ChartBarIcon className="h-5 w-5 text-accent" />
               </div>
               <span className="text-xs font-medium uppercase tracking-[0.15em] text-ink-500">Current Value</span>
             </div>
-            <p className="text-2xl sm:text-3xl font-semibold text-ink-900">{formatCurrency(stats.currentValue)}</p>
-            <p className="text-sm text-ink-500 font-medium mt-1">Stabilized portfolio</p>
+            <p className="text-2xl sm:text-3xl font-semibold text-ink-900">{formatCurrency(ledgerTotals ? ledgerTotals.value : stats.currentValue)}</p>
+            <p className="text-sm text-ink-500 font-medium mt-1">{ledgerTotals ? 'Equity value (after debt)' : 'Stabilized portfolio'}</p>
           </div>
 
-          <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-soft ring-1 ring-ink-900/5">
+          <div role="button" tabIndex={0} onClick={() => router.push('/investors/cash-flows?view=distributions')} onKeyDown={(e) => e.key === 'Enter' && router.push('/investors/cash-flows?view=distributions')} className="bg-white rounded-2xl p-5 sm:p-6 shadow-soft ring-1 ring-ink-900/5 hover:shadow-lift transition-all cursor-pointer">
             <div className="flex items-center gap-3 mb-3">
               <div className="p-2 bg-accent/10 rounded-xl">
                 <BanknotesIcon className="h-5 w-5 text-accent" />
               </div>
               <span className="text-xs font-medium uppercase tracking-[0.15em] text-ink-500">Distributions</span>
             </div>
-            <p className="text-2xl sm:text-3xl font-semibold text-ink-900">{formatCurrency(stats.totalDistributions)}</p>
+            <p className="text-2xl sm:text-3xl font-semibold text-ink-900">{formatCurrency(ledgerTotals ? ledgerTotals.distributed : stats.totalDistributions)}</p>
             <p className="text-sm text-ink-500 font-medium mt-1">Cash received</p>
           </div>
 
-          <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-soft ring-1 ring-ink-900/5">
+          <div role="button" tabIndex={0} onClick={() => router.push('/investors/analytics')} onKeyDown={(e) => e.key === 'Enter' && router.push('/investors/analytics')} className="bg-white rounded-2xl p-5 sm:p-6 shadow-soft ring-1 ring-ink-900/5 hover:shadow-lift transition-all cursor-pointer">
             <div className="flex items-center gap-3 mb-3">
               <div className="p-2 bg-accent/10 rounded-xl">
                 <ArrowTrendingUpIcon className="h-5 w-5 text-accent" />
               </div>
-              <span className="text-xs font-medium uppercase tracking-[0.15em] text-ink-500">Average IRR</span>
+              <span className="text-xs font-medium uppercase tracking-[0.15em] text-ink-500">{ledgerTotals ? 'Portfolio IRR' : 'Average IRR'}</span>
             </div>
-            <p className="text-2xl sm:text-3xl font-semibold text-ink-900">{formatPercentage(stats.averageIRR)}</p>
-            <p className="text-sm text-ink-500 font-medium mt-1">Performance</p>
+            <p className="text-2xl sm:text-3xl font-semibold text-ink-900">{formatPercentage(ledgerTotals && ledgerTotals.irr != null ? ledgerTotals.irr : stats.averageIRR)}</p>
+            <p className="text-sm text-ink-500 font-medium mt-1">{ledgerTotals ? 'XIRR on actual cash flows' : 'Performance'}</p>
           </div>
         </div>
 
@@ -607,7 +612,7 @@ export default function InvestorDashboard() {
                       {formatCurrency(entry.amount)} {entry.type === 'DISTRIBUTION' ? 'distribution' : 'contribution'} — {entry.propertyName}
                     </p>
                     <p className="text-xs text-ink-500 mt-0.5">
-                      {new Date(entry.date).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
+                      {new Date(entry.date).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })}
                     </p>
                   </div>
                   <div className="flex items-center gap-3 flex-shrink-0">

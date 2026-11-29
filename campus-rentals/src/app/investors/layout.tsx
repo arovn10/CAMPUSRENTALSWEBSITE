@@ -6,6 +6,7 @@ import Link from 'next/link'
 import {
   HomeIcon,
   BanknotesIcon,
+  ArrowsRightLeftIcon,
   FolderIcon,
   ChartPieIcon,
   UserCircleIcon,
@@ -36,6 +37,7 @@ const sectionNavBase: NavItem[] = [
   { id: 'capital-account', label: 'Capital Account', icon: CurrencyDollarIcon, path: '/investors/capital-account', flag: 'IMS_V2' },
   { id: 'capital-calls', label: 'Capital Calls', icon: ClockIcon, path: '/investors/capital-calls', flag: 'IMS_V2' },
   { id: 'banking', label: 'Banking', icon: BanknotesIcon, path: '/investors/banking' },
+  { id: 'cash-flows', label: 'Cash Flows', icon: ArrowsRightLeftIcon, path: '/investors/cash-flows' },
   { id: 'pipeline', label: 'Deal Pipeline', icon: FolderIcon, path: '/investors/pipeline-tracker' },
   { id: 'properties', label: 'Properties', icon: BuildingOffice2Icon, path: '/investors/properties' },
   { id: 'portfolio', label: 'Portfolio', icon: ChartPieIcon, path: '/investors/portfolio' },

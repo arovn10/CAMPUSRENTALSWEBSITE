@@ -130,6 +130,7 @@ export async function POST(
         currentBalance: parseFloat(body.currentBalance),
         interestRate: body.interestRate ? parseFloat(body.interestRate) : null,
         loanDate: body.loanDate ? new Date(body.loanDate) : null,
+        balanceAsOf: body.balanceAsOf ? new Date(body.balanceAsOf) : new Date(),
         maturityDate: body.maturityDate ? new Date(body.maturityDate) : null,
         monthlyPayment: body.monthlyPayment ? parseFloat(body.monthlyPayment) : null,
         loanType: body.loanType || null,

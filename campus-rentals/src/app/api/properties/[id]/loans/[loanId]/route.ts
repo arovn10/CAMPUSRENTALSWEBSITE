@@ -61,6 +61,12 @@ export async function PUT(
         currentBalance: body.currentBalance !== undefined ? parseFloat(body.currentBalance) : existingLoan.currentBalance,
         interestRate: body.interestRate !== undefined ? (body.interestRate ? parseFloat(body.interestRate) : null) : existingLoan.interestRate,
         loanDate: body.loanDate !== undefined ? (body.loanDate ? new Date(body.loanDate) : null) : existingLoan.loanDate,
+        // An edited balance with no explicit as-of date is treated as verified today.
+        balanceAsOf: body.balanceAsOf !== undefined
+          ? (body.balanceAsOf ? new Date(body.balanceAsOf) : null)
+          : body.currentBalance !== undefined && parseFloat(body.currentBalance) !== Number(existingLoan.currentBalance)
+            ? new Date()
+            : existingLoan.balanceAsOf,
         maturityDate: body.maturityDate !== undefined ? (body.maturityDate ? new Date(body.maturityDate) : null) : existingLoan.maturityDate,
         monthlyPayment: body.monthlyPayment !== undefined ? (body.monthlyPayment ? parseFloat(body.monthlyPayment) : null) : existingLoan.monthlyPayment,
         loanType: body.loanType !== undefined ? body.loanType : existingLoan.loanType,

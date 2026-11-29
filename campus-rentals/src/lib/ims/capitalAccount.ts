@@ -37,6 +37,14 @@ export interface LedgerEntry {
   type: 'CONTRIBUTION' | 'DISTRIBUTION'
   amount: number
   date: Date
+  /** Contribution source or DistributionType (RENTAL_INCOME, REFINANCE, SALE_PROCEEDS, ...). */
+  category?: string
+  note?: string | null
+  /** Distributions only: the part that returned contributed capital vs. profit above it. */
+  returnOfCapital?: number
+  profit?: number
+  investorId?: string
+  investorName?: string
 }
 
 export interface CapitalAccountDeal {
@@ -61,6 +69,8 @@ export interface CapitalAccountPayload {
 
 export async function buildCapitalAccount(userId: string): Promise<CapitalAccountPayload> {
   const asOf = new Date()
+  const investor = await prisma.user.findUnique({ where: { id: userId }, select: { firstName: true, lastName: true, email: true } })
+  const investorName = investor ? [investor.firstName, investor.lastName].filter(Boolean).join(' ') || investor.email : userId
 
   type Acc = {
     propertyId: string
@@ -118,7 +128,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     a.ownershipFraction += Number(row.ownershipPercentage ?? 0) / 100
     const amount = Number(row.investmentAmount ?? 0)
     if (amount > 0) {
-      a.contributions.push({ amount, date: ei.investmentDate ?? ei.createdAt })
+      a.contributions.push({ amount, date: ei.investmentDate ?? ei.createdAt, category: 'DEAL_OWNERSHIP' })
     }
   }
 
@@ -149,7 +159,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
       const items = Array.isArray(row.breakdown) ? (row.breakdown as any[]) : []
       const mine = items.find((it) => it && String(it.id ?? '') === userId)
       const amount = mine ? Number(mine.amount ?? 0) : Number(row.investmentAmount ?? 0) * stake
-      if (amount > 0) a.contributions.push({ amount, date: ei.investmentDate ?? ei.createdAt })
+      if (amount > 0) a.contributions.push({ amount, date: ei.investmentDate ?? ei.createdAt, category: 'VIA_ENTITY' })
     }
   }
 
@@ -177,7 +187,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
           ? (Number(ei.investmentAmount ?? 0) / totalEntityInvested) * ownerContribution
           : ownerContribution / Math.max(entityInvs.length, 1)
       if (share > 0) {
-        a.contributions.push({ amount: share, date: ei.investmentDate ?? ei.createdAt })
+        a.contributions.push({ amount: share, date: ei.investmentDate ?? ei.createdAt, category: 'ENTITY_MEMBER' })
       }
     }
   }
@@ -194,7 +204,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
       // Still attribute personal distribution rows tied to the direct investment.
       const a = ensure(inv.property)
       for (const d of inv.distributions) {
-        a.distributions.push({ amount: Number(d.amount), date: d.distributionDate })
+        a.distributions.push({ amount: Number(d.amount), date: d.distributionDate, category: d.distributionType, note: d.description })
       }
       continue
     }
@@ -203,12 +213,13 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     a.ownershipFraction += Number(inv.ownershipPercentage ?? 0) / 100
     if (inv.investmentAmount != null) {
       a.contributions.push({
+        category: 'DIRECT',
         amount: Number(inv.investmentAmount),
         date: inv.investmentDate ?? inv.createdAt,
       })
     }
     for (const d of inv.distributions) {
-      a.distributions.push({ amount: Number(d.amount), date: d.distributionDate })
+      a.distributions.push({ amount: Number(d.amount), date: d.distributionDate, category: d.distributionType, note: d.description })
     }
   }
 
@@ -221,7 +232,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     const property = ed.entityInvestment?.property
     if (!property) continue
     const a = ensure(property)
-    a.distributions.push({ amount: Number(ed.amount), date: ed.distributionDate })
+    a.distributions.push({ amount: Number(ed.amount), date: ed.distributionDate, category: ed.distributionType, note: ed.description })
   }
 
   // Batch-load active loans for every property in the account (one query).
@@ -251,7 +262,7 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     if (!property) continue
     if (recordedDays.has(dayKey(property.id, t.distributionDate))) continue
     const a = ensure(property)
-    a.distributions.push({ amount: Number(t.distributionAmount), date: t.distributionDate })
+    a.distributions.push({ amount: Number(t.distributionAmount), date: t.distributionDate, category: 'WATERFALL' })
   }
 
   const accountFlows: AccountFlows[] = []
@@ -264,10 +275,24 @@ export async function buildCapitalAccount(userId: string): Promise<CapitalAccoun
     }
     accountFlows.push(flows)
     const metrics = computeAccountMetrics(flows)
-    const ledger: LedgerEntry[] = [
-      ...a.contributions.map((c) => ({ type: 'CONTRIBUTION' as const, amount: c.amount, date: c.date })),
-      ...a.distributions.map((d) => ({ type: 'DISTRIBUTION' as const, amount: d.amount, date: d.date })),
-    ].sort((x, y) => new Date(y.date).getTime() - new Date(x.date).getTime())
+    // Split each distribution into return of capital vs. profit: walking the deal's
+    // cash flows in date order, distributions repay contributed capital first.
+    const chrono = [
+      ...a.contributions.map((c) => ({ type: 'CONTRIBUTION' as const, amount: c.amount, date: c.date, category: c.category, note: c.note })),
+      ...a.distributions.map((d) => ({ type: 'DISTRIBUTION' as const, amount: d.amount, date: d.date, category: d.category, note: d.note })),
+    ].sort((x, y) => new Date(x.date).getTime() - new Date(y.date).getTime() || (x.type === 'CONTRIBUTION' ? -1 : 1))
+    let unreturned = 0
+    const ledger: LedgerEntry[] = chrono
+      .map((e) => {
+        if (e.type === 'CONTRIBUTION') {
+          unreturned += e.amount
+          return { ...e, investorId: userId, investorName: investorName }
+        }
+        const roc = Math.min(e.amount, Math.max(unreturned, 0))
+        unreturned -= roc
+        return { ...e, returnOfCapital: roc, profit: e.amount - roc, investorId: userId, investorName: investorName }
+      })
+      .sort((x, y) => new Date(y.date).getTime() - new Date(x.date).getTime())
     const firstContribution = a.contributions.reduce<Date | null>(
       (d, c) => (!d || c.date < d ? c.date : d),
       null
@@ -326,8 +351,8 @@ export async function buildFirmCapitalAccount(): Promise<CapitalAccountPayload> 
   const byProperty = new Map<string, Merge>()
   for (const p of payloads) {
     for (const acc of p.accounts) {
-      const contributions = acc.ledger.filter((l) => l.type === 'CONTRIBUTION').map((l) => ({ amount: l.amount, date: new Date(l.date) }))
-      const distributions = acc.ledger.filter((l) => l.type === 'DISTRIBUTION').map((l) => ({ amount: l.amount, date: new Date(l.date) }))
+      const contributions = acc.ledger.filter((l) => l.type === 'CONTRIBUTION').map((l) => ({ amount: l.amount, date: new Date(l.date), category: l.category, note: l.note }))
+      const distributions = acc.ledger.filter((l) => l.type === 'DISTRIBUTION').map((l) => ({ amount: l.amount, date: new Date(l.date), category: l.category, note: l.note }))
       const existing = byProperty.get(acc.propertyId)
       if (!existing) {
         byProperty.set(acc.propertyId, {

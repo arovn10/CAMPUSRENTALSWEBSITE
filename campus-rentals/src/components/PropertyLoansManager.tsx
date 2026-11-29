@@ -19,6 +19,7 @@ interface Loan {
   currentBalance: number
   interestRate?: number | null
   loanDate?: string | null
+  balanceAsOf?: string | null
   maturityDate?: string | null
   monthlyPayment?: number | null
   loanType?: string | null
@@ -54,6 +55,7 @@ export default function PropertyLoansManager({ propertyId, authToken, readOnly =
     currentBalance: '',
     interestRate: '',
     loanDate: '',
+    balanceAsOf: '',
     maturityDate: '',
     monthlyPayment: '',
     loanType: '',
@@ -98,6 +100,7 @@ export default function PropertyLoansManager({ propertyId, authToken, readOnly =
       currentBalance: '',
       interestRate: '',
       loanDate: '',
+      balanceAsOf: '',
       maturityDate: '',
       monthlyPayment: '',
       loanType: '',
@@ -116,6 +119,7 @@ export default function PropertyLoansManager({ propertyId, authToken, readOnly =
       currentBalance: loan.currentBalance.toString(),
       interestRate: loan.interestRate?.toString() || '',
       loanDate: loan.loanDate ? new Date(loan.loanDate).toISOString().split('T')[0] : '',
+      balanceAsOf: loan.balanceAsOf ? new Date(loan.balanceAsOf).toISOString().split('T')[0] : '',
       maturityDate: loan.maturityDate ? new Date(loan.maturityDate).toISOString().split('T')[0] : '',
       monthlyPayment: loan.monthlyPayment?.toString() || '',
       loanType: loan.loanType || '',
@@ -200,7 +204,8 @@ export default function PropertyLoansManager({ propertyId, authToken, readOnly =
     return new Date(dateString).toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'short',
-      day: 'numeric'
+      day: 'numeric',
+      timeZone: 'UTC'
     })
   }
 
@@ -294,6 +299,9 @@ export default function PropertyLoansManager({ propertyId, authToken, readOnly =
                     <div>
                       <p className="text-xs text-gray-500 mb-1">Current Balance</p>
                       <p className="text-sm font-semibold text-blue-600">{formatCurrency(loan.currentBalance)}</p>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        {loan.balanceAsOf ? `as of ${formatDate(loan.balanceAsOf)}` : 'as-of date not recorded'}
+                      </p>
                     </div>
                     {loan.monthlyPayment && (
                       <div>
@@ -434,6 +442,19 @@ export default function PropertyLoansManager({ propertyId, authToken, readOnly =
                     onChange={(e) => setFormData({ ...formData, currentBalance: e.target.value })}
                     placeholder="0.00"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Balance As Of
+                  </label>
+                  <input
+                    type="date"
+                    className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    value={formData.balanceAsOf}
+                    onChange={(e) => setFormData({ ...formData, balanceAsOf: e.target.value })}
+                  />
+                  <p className="text-xs text-gray-500 mt-1">Statement or bank-portal date for the balance. Left blank, a changed balance is stamped today.</p>
                 </div>
 
                 <div>
