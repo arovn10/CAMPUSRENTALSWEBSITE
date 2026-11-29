@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCoordinates, batchGeocodeAddresses, clearCoordinateCache, getCoordinateCacheStats } from '@/utils/coordinateCache';
 import { fetchProperties } from '@/utils/api';
+import { requireAuth } from '@/lib/auth';
 
 export async function GET() {
   try {
@@ -19,6 +20,11 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  // Was anonymous: geocode-batch/clear let anyone burn the geocoding quota or wipe the cache.
+  const user = await requireAuth(request);
+  if (!user || user.role !== 'ADMIN') {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
   try {
     const body = await request.json();
     const { action, addresses } = body;

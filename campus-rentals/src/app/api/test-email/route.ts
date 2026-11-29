@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/auth';
 import { Resend } from 'resend';
 
 // The key is supplied by the environment (see .env on the host) — never committed to the repo.
@@ -7,7 +8,12 @@ import { Resend } from 'resend';
 // data at BUILD time, breaking `npm run build` on any machine without the key —
 // including the PR Build Check. Matches src/lib/email.ts and /api/send-email.
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  // Was anonymous: any visitor could trigger an outbound email. Admin-only now.
+  const user = await requireAuth(request);
+  if (!user || user.role !== 'ADMIN') {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
     return NextResponse.json({ error: 'Email service is not configured' }, { status: 503 });

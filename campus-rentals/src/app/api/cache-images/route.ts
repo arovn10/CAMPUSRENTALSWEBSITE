@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/auth';
 import { 
   loadDataFromCache, 
   downloadAndCacheImage, 
@@ -8,7 +9,12 @@ import { s3ToCloudFrontUrl } from '@/utils/api';
 import fs from 'fs';
 import path from 'path';
 
-export async function POST() {
+export async function POST(request: NextRequest) {
+  // Was anonymous: anyone could trigger a full image re-download on the server.
+  const user = await requireAuth(request);
+  if (!user || user.role !== 'ADMIN') {
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
   try {
     console.log('=== MANUAL IMAGE CACHING STARTED ===');
     

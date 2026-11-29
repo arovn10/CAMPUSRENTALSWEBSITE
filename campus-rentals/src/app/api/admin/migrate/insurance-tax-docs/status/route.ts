@@ -8,7 +8,10 @@ import { migrationJobs } from '@/lib/migration-jobs';
  */
 export async function GET(request: NextRequest) {
   try {
-    await requireAuth(request);
+    const user = await requireAuth(request);
+    if (!user || user.role !== 'ADMIN') {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
 
     const { searchParams } = new URL(request.url);
     const jobId = searchParams.get('jobId');

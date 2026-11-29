@@ -60,7 +60,7 @@ export default function DealContactModal({
   const fetchContacts = async () => {
     try {
       const token = getAuthToken()
-      const response = await fetch('/api/investors/contacts', {
+      const response = await fetch('/api/contacts', {
         headers: {
           'Authorization': `Bearer ${token}`,
         },
@@ -68,7 +68,7 @@ export default function DealContactModal({
 
       if (response.ok) {
         const data = await response.json()
-        setContacts(data)
+        setContacts(Array.isArray(data) ? data : (data?.contacts || []))
       }
     } catch (error) {
       console.error('Error fetching contacts:', error)

@@ -8,6 +8,13 @@ interface CacheStats {
   lastUpdated: Date | null;
 }
 
+// Bearer token for sessions that predate the httpOnly auth cookie.
+function authHeaders(): Record<string, string> {
+  if (typeof window === 'undefined') return {}
+  const t = sessionStorage.getItem('token') || localStorage.getItem('token')
+  return t ? { Authorization: `Bearer ${t}` } : {}
+}
+
 export default function CoordinateCacheAdmin() {
   const [stats, setStats] = useState<CacheStats | null>(null);
   const [loading, setLoading] = useState(false);
@@ -16,7 +23,7 @@ export default function CoordinateCacheAdmin() {
 
   const fetchStats = async () => {
     try {
-      const response = await fetch('/api/cache-coordinates');
+      const response = await fetch('/api/cache-coordinates', { headers: authHeaders() });
       const data = await response.json();
       if (data.success) {
         setStats(data.stats);
@@ -38,6 +45,7 @@ export default function CoordinateCacheAdmin() {
       const response = await fetch('/api/cache-coordinates', {
         method: 'POST',
         headers: {
+          ...authHeaders(),
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ action }),

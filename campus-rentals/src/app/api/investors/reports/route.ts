@@ -6,6 +6,9 @@ import { positionIrrPercent, type CashFlow } from '@/lib/ims/metrics'
 export async function GET(request: NextRequest) {
   try {
     const user = await requireAuth(request)
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
     const { searchParams } = new URL(request.url)
     const reportType = searchParams.get('type')
     const startDate = searchParams.get('startDate')
