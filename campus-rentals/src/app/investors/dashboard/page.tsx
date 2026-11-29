@@ -1,6 +1,7 @@
 'use client'
 
 import { num, estimatePropertyValue } from '@/lib/valuation'
+import { computeAccountMetrics } from '@/lib/ims/metrics'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -401,13 +402,20 @@ export default function InvestorDashboard() {
     // Total return = current value + distributions - invested (consistent with API and reports)
     const totalReturn = totalCurrentValueAll + totalDistributions - totalInvestedOverview
     const activeInvestments = investmentData.filter(inv => inv.status === 'ACTIVE').length
-    // Capital-weighted average of per-deal IRRs. Deals with no equity in (IRR undefined)
-    // are excluded — the old simple average counted them as "100%".
-    const irrWeighted = irrIncluded.filter(inv => inv.irr != null && num(inv.investmentAmount) > 0)
-    const irrWeight = irrWeighted.reduce((s, inv) => s + num(inv.investmentAmount), 0)
-    const averageIRR = irrWeight > 0
-      ? irrWeighted.reduce((sum, inv) => sum + num(inv.irr) * num(inv.investmentAmount), 0) / irrWeight
-      : 0
+    // Portfolio IRR: ONE XIRR over every deal's dated contributions, distributions and
+    // today's equity value (same method as capital accounts / statements). A capital-weighted
+    // average of per-deal IRRs is distorted by small-equity outliers (e.g. Freret, whose
+    // capital was fully returned in the Dec 2025 refinance). Under construction excluded.
+    const pooled = irrIncluded.filter(inv => (inv as any).cashFlows && num(inv.investmentAmount) > 0)
+    const pooledMetrics = pooled.length > 0
+      ? computeAccountMetrics({
+          contributions: pooled.flatMap(inv => (inv as any).cashFlows.contributions.map((c: any) => ({ amount: num(c.amount), date: new Date(c.date) }))),
+          distributions: pooled.flatMap(inv => (inv as any).cashFlows.distributions.map((d: any) => ({ amount: num(d.amount), date: new Date(d.date) }))),
+          currentValue: pooled.reduce((s, inv) => s + num((inv as any).equityValue), 0),
+          asOf: new Date(),
+        })
+      : null
+    const averageIRR = pooledMetrics?.irr != null ? pooledMetrics.irr * 100 : 0
     const totalProperties = investmentData.length
     const totalSquareFeet = investmentData.reduce((sum, inv) => sum + (inv.squareFeet || 0), 0)
 
@@ -538,7 +546,11 @@ export default function InvestorDashboard() {
               <span className="text-xs font-medium uppercase tracking-[0.15em] text-ink-500">Total Invested</span>
             </div>
             <p className="text-2xl sm:text-3xl font-semibold text-ink-900">{formatCurrency(stats.totalInvested)}</p>
-            <p className="text-sm text-emerald-600 font-medium mt-1">Growing</p>
+            <p className="text-sm text-ink-500 font-medium mt-1">
+              {formatCurrency(investments
+                .filter(inv => inv.fundingStatus === 'FUNDED')
+                .reduce((s, inv) => s + Math.max(num(inv.investmentAmount) - num((inv as any).capitalReturned), 0), 0))} not yet returned
+            </p>
           </div>
 
           <div className="bg-white rounded-2xl p-5 sm:p-6 shadow-soft ring-1 ring-ink-900/5">

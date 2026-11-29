@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { num, propertyNOI, estimatePropertyValue } from '@/lib/valuation'
+import { computeAccountMetrics, type CashFlow } from '@/lib/ims/metrics'
 import { requireAuth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { query } from '@/lib/db'
@@ -792,14 +793,23 @@ export async function GET(request: NextRequest) {
             waterfallTier: { waterfallStructure: { propertyId: { in: loanPropertyIds as string[] } } },
             ...(isAdminView ? {} : { userId: user.id }),
           },
-          select: { distributionAmount: true, waterfallTier: { select: { waterfallStructure: { select: { propertyId: true } } } } },
+          select: { distributionAmount: true, distributionDate: true, waterfallTier: { select: { tierType: true, waterfallStructure: { select: { propertyId: true } } } } },
         })
       : []
     const waterfallPaidByProperty = new Map<string, number>()
+    const waterfallFlowsByProperty = new Map<string, CashFlow[]>()
+    const capitalReturnedByProperty = new Map<string, number>()
     for (const t of tierRowsForProps) {
       const pid = t.waterfallTier?.waterfallStructure?.propertyId
       if (!pid) continue
-      waterfallPaidByProperty.set(pid, (waterfallPaidByProperty.get(pid) || 0) + num(t.distributionAmount))
+      const amt = num(t.distributionAmount)
+      waterfallPaidByProperty.set(pid, (waterfallPaidByProperty.get(pid) || 0) + amt)
+      const flows = waterfallFlowsByProperty.get(pid) || []
+      flows.push({ amount: amt, date: t.distributionDate })
+      waterfallFlowsByProperty.set(pid, flows)
+      if (t.waterfallTier?.tierType === 'RETURN_OF_CAPITAL') {
+        capitalReturnedByProperty.set(pid, (capitalReturnedByProperty.get(pid) || 0) + amt)
+      }
     }
 
     const withDebtEstimates = await Promise.all(uniqueInvestments.map(async (inv: any) => {
@@ -889,6 +899,20 @@ export async function GET(request: NextRequest) {
           : Math.max(estimatedValue - estimatedCurrentDebt, 0) * ownershipShare
         const waterfallDistributed = waterfallPaidByProperty.get(inv.propertyId) || 0
         const distributionsTotal = (inv.distributions || []).reduce((s: number, d: any) => s + num(d.amount), 0) + waterfallDistributed
+        const investedAmt = num(inv.investmentAmount)
+        const investedOn = inv.investmentDate ? new Date(inv.investmentDate) : (inv.property?.acquisitionDate ? new Date(inv.property.acquisitionDate) : null)
+        const actualMetrics = investedAmt > 0 && investedOn
+          ? computeAccountMetrics({
+              contributions: [{ amount: investedAmt, date: investedOn }],
+              distributions: [
+                ...(inv.distributions || []).map((d: any) => ({ amount: num(d.amount), date: new Date(d.distributionDate) })),
+                ...(waterfallFlowsByProperty.get(inv.propertyId) || []),
+              ],
+              currentValue: equityValue,
+              asOf: new Date(),
+            })
+          : null
+        const actualIrrPct = actualMetrics?.irr != null ? Math.round(actualMetrics.irr * 10000) / 100 : null
 
         const result = {
           ...inv,
@@ -898,7 +922,21 @@ export async function GET(request: NextRequest) {
           equityValue: Math.round(equityValue * 100) / 100,
           waterfallDistributed: Math.round(waterfallDistributed * 100) / 100,
           totalReturn: Math.round((equityValue + distributionsTotal - num(inv.investmentAmount)) * 100) / 100,
-          irr: irrCalculated == null ? null : Math.round(irrCalculated * 100) / 100,
+          // IRR = true XIRR on dated cash flows (contribution → every distribution → today's
+          // equity value), the same method as capital accounts and PDF statements. The 5-year
+          // proforma restarted at the latest loan date, so e.g. Freret (all capital returned in
+          // the Dec 2025 refinance) was modeled as $48,805 still invested from that day.
+          irr: actualIrrPct,
+          proformaIrr: irrCalculated == null ? null : Math.round(irrCalculated * 100) / 100,
+          // Dated flows so the dashboard can compute one pooled portfolio XIRR.
+          cashFlows: actualMetrics ? {
+            contributions: [{ amount: investedAmt, date: investedOn }],
+            distributions: [
+              ...(inv.distributions || []).map((d: any) => ({ amount: num(d.amount), date: new Date(d.distributionDate) })),
+              ...(waterfallFlowsByProperty.get(inv.propertyId) || []),
+            ],
+          } : null,
+          capitalReturned: Math.round(Math.min(capitalReturnedByProperty.get(inv.propertyId) || 0, num(inv.investmentAmount)) * 100) / 100,
           totalOriginalDebt: Math.round(totalOriginalDebt),
           totalProjectCost: Math.round((inv.investmentAmount || 0) + totalOriginalDebt),
           proformaStartDate: proformaStartDate.toISOString() // Store the start date for proforma calculations
