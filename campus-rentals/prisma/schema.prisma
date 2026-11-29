@@ -638,6 +638,7 @@ model PropertyLoan {
   accountNumber     String? // Account number or loan identifier
   originalAmount    Decimal     @db.Decimal(15, 2) // Original loan amount when first taken
   currentBalance    Decimal     @db.Decimal(15, 2) // Current outstanding balance
+  balanceAsOf       DateTime? // Date the currentBalance was last verified (statement / bank portal)
   interestRate      Float? // Annual interest rate (e.g., 5.5 for 5.5%)
   loanDate          DateTime? // Date loan was originated
   maturityDate      DateTime? // Loan maturity date

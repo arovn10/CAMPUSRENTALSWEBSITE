@@ -15,6 +15,9 @@ export interface CashFlow {
   /** Positive = cash received by the investor; negative = capital contributed. */
   amount: number
   date: Date
+  /** Optional provenance carried into ledgers (ignored by the math). */
+  category?: string
+  note?: string | null
 }
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
