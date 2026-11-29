@@ -18,6 +18,7 @@ import { prisma } from '@/lib/prisma'
 import type { SocialPost } from '@prisma/client'
 import { validateCaption, renderCaption } from './compliance'
 import { SLOT_STALE_HOURS } from './campaign'
+import { publishableImageUrl } from './media'
 
 /** How far ahead of its slot time a post counts as due (same-day window). */
 const DUE_EARLY_HOURS = 12
@@ -108,6 +109,26 @@ export async function cadenceAllowance(now = new Date()): Promise<{
   return { allowed: maxMediaPerWindow() - recent.length }
 }
 
+const MAX_TRANSIENT_ATTEMPTS = 3
+
+/** Instagram's "still processing" family: code 9007 / subcode 2207027, or our own timeouts. */
+function isTransient(reason: string): boolean {
+  return /2207027|"code":9007|not ready|is_transient":true/i.test(reason)
+}
+
+/** Publish, waiting out "media not ready" a few times before giving up. */
+async function publishWhenReady(containerId: string): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await publishContainer(containerId)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : ''
+      if (attempt >= 6 || !isTransient(msg)) throw e
+      await new Promise((r) => setTimeout(r, 10_000))
+    }
+  }
+}
+
 /** Push one already-claimed post to Instagram. */
 async function publishOne(post: SocialPost): Promise<PublishOutcome> {
   const caption = renderCaption(post.caption, post.hashtags, needsEqualHousingNotice(post))
@@ -126,18 +147,31 @@ async function publishOne(post: SocialPost): Promise<PublishOutcome> {
     } else if (post.format === 'CAROUSEL') {
       const children: string[] = []
       for (const url of post.mediaUrls.slice(0, 10)) {
-        children.push(await createMediaContainer({ imageUrl: url, isCarouselItem: true }))
+        children.push(await createMediaContainer({ imageUrl: publishableImageUrl(url), isCarouselItem: true }))
+      }
+      // Each child must finish processing before the parent can reference it,
+      // and the parent before publish (2026-11-25 failed with "media not ready").
+      for (const id of children) {
+        if (!(await waitForContainer(id, { timeoutMs: 90_000, intervalMs: 3_000 }))) {
+          throw new InstagramError(`Carousel item ${id} did not finish processing (not ready)`, 504)
+        }
       }
       containerId = await createCarouselContainer(children, caption)
+      if (!(await waitForContainer(containerId, { timeoutMs: 90_000, intervalMs: 3_000 }))) {
+        throw new InstagramError('Carousel container did not finish processing (not ready)', 504)
+      }
     } else {
       containerId = await createMediaContainer({
-        imageUrl: post.mediaUrls[0],
+        imageUrl: publishableImageUrl(post.mediaUrls[0]),
         caption,
         altText: post.altText ?? undefined,
       })
+      if (!(await waitForContainer(containerId, { timeoutMs: 90_000, intervalMs: 3_000 }))) {
+        throw new InstagramError('Image container did not finish processing (not ready)', 504)
+      }
     }
 
-    const mediaId = await publishContainer(containerId)
+    const mediaId = await publishWhenReady(containerId)
     const permalink = await mediaPermalink(mediaId)
 
     await prisma.socialPost.update({
@@ -153,11 +187,18 @@ async function publishOne(post: SocialPost): Promise<PublishOutcome> {
     return { postId: post.id, ok: true, igMediaId: mediaId }
   } catch (e) {
     const reason = e instanceof Error ? e.message.slice(0, 400) : 'unknown error'
-    // Back to FAILED, not APPROVED: a failed publish needs a human to look at
-    // it before it is retried, because the failure may be the content.
+    // A failure that is only Instagram still processing is not the content's
+    // fault: put it back to APPROVED so the next run retries (up to
+    // MAX_TRANSIENT_ATTEMPTS). Anything else goes to FAILED for a human,
+    // because the failure may be the content.
+    const retry = isTransient(reason) && post.attemptCount + 1 < MAX_TRANSIENT_ATTEMPTS
     await prisma.socialPost.update({
       where: { id: post.id },
-      data: { status: 'FAILED', failureReason: reason, attemptCount: { increment: 1 } },
+      data: {
+        status: retry ? 'APPROVED' : 'FAILED',
+        failureReason: reason,
+        attemptCount: { increment: 1 },
+      },
     })
     console.error(`[social] publish failed for ${post.id}: ${reason}`)
     return { postId: post.id, ok: false, reason }

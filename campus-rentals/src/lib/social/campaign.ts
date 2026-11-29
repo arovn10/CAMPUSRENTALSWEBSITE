@@ -101,6 +101,12 @@ export function activeCampaign(now = new Date()): Campaign | null {
   return now.getTime() < Date.parse(`${c.endsOn}T00:00:00Z`) ? c : null
 }
 
+/** How many slots ahead the generator drafts. 15 = five weeks at three a week. */
+export function draftHorizonSlots(): number {
+  const n = Number.parseInt(process.env.SOCIAL_DRAFT_HORIZON_SLOTS ?? '', 10)
+  return Number.isFinite(n) && n >= 1 && n <= 40 ? n : 15
+}
+
 export type SlotRole = 'unit' | 'feature' | 'lineup'
 
 export interface Slot {
@@ -132,12 +138,17 @@ function isoWeek(d: Date): number {
   return Math.ceil(((t.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7)
 }
 
-/** The next `count` Mon/Wed/Fri slots at least REVIEW_LEAD_HOURS away. */
-export function upcomingSlots(now = new Date(), count = 3): Slot[] {
+/**
+ * The next `count` Mon/Wed/Fri slots at least REVIEW_LEAD_HOURS away.
+ * Default is draftHorizonSlots() — five weeks, so a month is always queued
+ * (Alec, 2026-11-28: plan the month ahead, not one week at a time).
+ */
+export function upcomingSlots(now = new Date(), count = draftHorizonSlots()): Slot[] {
   const earliest = now.getTime() + REVIEW_LEAD_HOURS * 3_600_000
   const out: Slot[] = []
   const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), SLOT_HOUR_UTC))
-  for (let i = 0; i < 21 && out.length < count; i++, d.setUTCDate(d.getUTCDate() + 1)) {
+  const maxDays = Math.ceil(count / 3) * 7 + 7
+  for (let i = 0; i < maxDays && out.length < count; i++, d.setUTCDate(d.getUTCDate() + 1)) {
     const role = ROLE_BY_WEEKDAY[d.getUTCDay()]
     if (!role || d.getTime() < earliest) continue
     const at = new Date(d)

@@ -105,10 +105,11 @@ export function minPublishGapMinutes(): number {
 
 /**
  * How many drafts a generation run may leave sitting unreviewed. At three
- * posts a week this is three weeks of slots — reviewable in one sitting.
+ * posts a week this is five weeks of slots — a month reviewable in one sitting
+ * (raised from 9 on 2026-11-28 to match the drafting horizon).
  */
 export function maxOpenDrafts(): number {
-  return intEnv('SOCIAL_MAX_OPEN_DRAFTS', 9, 1, 100)
+  return intEnv('SOCIAL_MAX_OPEN_DRAFTS', 15, 1, 100)
 }
 
 /**
