@@ -58,10 +58,10 @@ export function LineChart({ points, height = 200 }: { points: { date: string; va
       <path d={area} fill={ACCENT} opacity={0.12} />
       <path d={path} fill="none" stroke={ACCENT} strokeWidth={2} />
       <text x={pad.l} y={h - 8} fontSize="9" fill="#8E979D">
-        {new Date(minX).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
+        {new Date(minX).toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' })}
       </text>
       <text x={w - pad.r} y={h - 8} textAnchor="end" fontSize="9" fill="#8E979D">
-        {new Date(maxX).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}
+        {new Date(maxX).toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' })}
       </text>
     </svg>
   )

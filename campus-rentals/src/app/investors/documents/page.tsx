@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useRef, useState, useEffect, useCallback } from 'react'
 import {
   DocumentTextIcon,
   FolderIcon,
@@ -88,7 +88,18 @@ export default function InvestorDocumentsPage() {
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [filter, setFilter] = useState<typeof CATEGORY_FILTERS[number]>('all')
-  const [isAdmin, setIsAdmin] = useState(false)
+  // Read the role synchronously: starting at false fired a non-admin fetch whose (empty)
+  // response could land after the admin one and wipe the list.
+  const [isAdmin, setIsAdmin] = useState(() => {
+    if (typeof window === 'undefined') return false
+    try {
+      const r = JSON.parse(sessionStorage.getItem('currentUser') || '{}')?.role
+      return r === 'ADMIN' || r === 'MANAGER'
+    } catch {
+      return false
+    }
+  })
+  const docsReq = useRef(0)
   const [properties, setProperties] = useState<{ id: string; name: string }[]>([])
   const [showUpload, setShowUpload] = useState(false)
   const [quickReceipt, setQuickReceipt] = useState(false)
@@ -111,10 +122,11 @@ export default function InvestorDocumentsPage() {
 
   const loadDocs = useCallback(async () => {
     if (!token) return
+    const reqId = ++docsReq.current
     const res = await fetch(`/api/investors/documents${isAdmin ? '?scope=all' : ''}`, {
       headers: { Authorization: `Bearer ${token}` },
     })
-    if (res.ok) {
+    if (res.ok && reqId === docsReq.current) {
       const data = await res.json()
       setDocs(Array.isArray(data) ? data : [])
     }
@@ -537,6 +549,8 @@ export default function InvestorDocumentsPage() {
         )
       })}
 
+      {token && <PropertyFilesSection token={token} />}
+
       {filtered.length === 0 && (
         <div className="bg-white rounded-2xl shadow-soft ring-1 ring-ink-900/5 p-12 text-center">
           <FolderIcon className="w-12 h-12 text-ink-300 mx-auto mb-4" />
@@ -549,5 +563,117 @@ export default function InvestorDocumentsPage() {
         </div>
       )}
     </div>
+  )
+}
+
+
+interface DealFileRow {
+  id: string
+  fileName?: string
+  originalName?: string
+  name?: string
+  fileSize?: number
+  createdAt: string
+  folder?: { id: string; name: string } | null
+}
+
+/**
+ * Closing statements, loan docs and appraisals live in each property's deal folders
+ * (/api/investors/properties/[id]/files). Surface them here too, grouped by property
+ * and folder, so the Documents page is the single place to find a file.
+ */
+function PropertyFilesSection({ token }: { token: string }) {
+  const [groups, setGroups] = useState<{ id: string; name: string; files: DealFileRow[] }[] | null>(null)
+  const [open, setOpen] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      const list = await fetch('/api/investors/properties', { headers: { Authorization: `Bearer ${token}` } })
+        .then((r) => (r.ok ? r.json() : []))
+        .catch(() => [])
+      const seen = new Map<string, string>()
+      for (const i of Array.isArray(list) ? list : []) {
+        const id = (i.property?.id || i.propertyId) as string
+        if (id && !seen.has(id)) seen.set(id, i.property?.name || i.propertyName || id)
+      }
+      const out = await Promise.all(
+        Array.from(seen.entries()).map(async ([id, name]) => {
+          const j = await fetch(`/api/investors/properties/${id}/files`, { headers: { Authorization: `Bearer ${token}` } })
+            .then((r) => (r.ok ? r.json() : { files: [] }))
+            .catch(() => ({ files: [] }))
+          return { id, name, files: (j.files || []) as DealFileRow[] }
+        })
+      )
+      if (!cancelled) setGroups(out.filter((g) => g.files.length > 0).sort((a, b) => a.name.localeCompare(b.name)))
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [token])
+
+  const download = async (propertyId: string, f: DealFileRow) => {
+    const res = await fetch(`/api/investors/properties/${propertyId}/files/${f.id}/download`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    if (!res.ok) return
+    const ct = res.headers.get('content-type') || ''
+    if (ct.includes('application/json')) {
+      const j = await res.json()
+      if (j.url) window.open(j.url, '_blank')
+      return
+    }
+    const blob = await res.blob()
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = f.originalName || f.fileName || f.name || 'file'
+    a.click()
+  }
+
+  if (!groups || groups.length === 0) return null
+  const total = groups.reduce((s, g) => s + g.files.length, 0)
+  return (
+    <section className="mb-8">
+      <h2 className="text-sm font-medium text-ink-500 uppercase tracking-wider mb-3">
+        Property files <span className="normal-case tracking-normal text-ink-400">· {total} across {groups.length} properties</span>
+      </h2>
+      <div className="rounded-2xl bg-white shadow-soft ring-1 ring-ink-900/5 divide-y divide-ink-100 overflow-hidden">
+        {groups.map((g) => {
+          const byFolder = new Map<string, DealFileRow[]>()
+          for (const f of g.files) {
+            const k = f.folder?.name || 'Unfiled'
+            byFolder.set(k, [...(byFolder.get(k) || []), f])
+          }
+          const isOpen = open === g.id
+          return (
+            <div key={g.id}>
+              <button type="button" onClick={() => setOpen(isOpen ? null : g.id)} className="w-full flex items-center justify-between px-5 py-3 text-left hover:bg-ink-50">
+                <span className="font-medium text-ink-900">{g.name}</span>
+                <span className="text-sm text-ink-500">{g.files.length} file{g.files.length === 1 ? '' : 's'} {isOpen ? '▾' : '▸'}</span>
+              </button>
+              {isOpen && (
+                <div className="px-5 pb-4 space-y-3">
+                  {Array.from(byFolder.entries()).map(([folder, files]) => (
+                    <div key={folder}>
+                      <p className="text-xs uppercase tracking-wider text-ink-500 mb-1">{folder}</p>
+                      <ul className="space-y-1">
+                        {files.map((f) => (
+                          <li key={f.id} className="flex items-center justify-between gap-3 text-sm">
+                            <span className="truncate text-ink-800">{f.originalName || f.fileName || f.name}</span>
+                            <button type="button" onClick={() => download(g.id, f)} className="shrink-0 text-accent font-medium hover:underline">
+                              Download
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </section>
   )
 }
