@@ -297,7 +297,13 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
     // Already planned for this slot (queued, approved or sent): keep it, and
     // let it count as a neighbour. Its photos/opening are already in `state`.
     const existing = await prisma.socialPost.findFirst({
-      where: { sourceKey: { startsWith: base }, status: { in: ['DRAFT', 'APPROVED', 'PUBLISHING', 'PUBLISHED'] } },
+      // Matched on the slot time too: a draft a reviewer re-dated (e.g. posted
+      // early from /admin/social) no longer holds this slot, so it is refilled.
+      where: {
+        sourceKey: { startsWith: base },
+        scheduledFor: slot.at,
+        status: { in: ['DRAFT', 'APPROVED', 'PUBLISHING', 'PUBLISHED'] },
+      },
       select: { sourceRef: true, sourceKey: true },
     })
     if (existing) {
