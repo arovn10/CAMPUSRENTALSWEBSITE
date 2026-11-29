@@ -138,6 +138,7 @@ model Property {
   propertyTaxes       PropertyTax[]
   waterfallStructures WaterfallStructure[]
   loans               PropertyLoan[]
+  expenses            PropertyExpense[]
   userAccess          UserPropertyAccess[]
   followers           DealFollower[] // Followers who can view this deal
   dealFiles           DealFile[] // Files associated with this deal
@@ -1772,4 +1773,35 @@ model SocialSetting {
   updatedAt DateTime @updatedAt
 
   @@map("social_settings")
+}
+
+/// Every dollar spent on a property: closing costs, construction draws, invoices,
+/// receipts, operating bills, plus rent received (kind INCOME). Receipts/invoices link
+/// to a DealFile in the property's folders.
+model PropertyExpense {
+  id            String   @id @default(cuid())
+  propertyId    String
+  expenseDate   DateTime
+  vendor        String?
+  category      String // e.g. Appliances, Plumbing, Labor, Closing costs, Construction draw, HOA
+  kind          String   @default("CAPEX") // CAPEX | CLOSING | DRAW | OPEX | INCOME
+  description   String
+  amount        Decimal  @db.Decimal(15, 2)
+  paymentMethod String?
+  reference     String? // order / invoice / pay-app number
+  paidBy        String? // who funded it (owner, lender draw, entity)
+  status        String   @default("PAID") // PAID | PENDING | UNVERIFIED | CANCELLED
+  receiptFileId String? // DealFile.id of the receipt / invoice
+  receiptUrl    String?
+  source        String? // where the row came from (sheet, email, statement)
+  notes         String?
+  createdBy     String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([propertyId])
+  @@index([propertyId, expenseDate])
+  @@map("property_expenses")
 }
