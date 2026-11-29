@@ -11,6 +11,8 @@ export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 export const maxDuration = 300
 
+const REPLY_WITHIN_MS = 40_000
+
 /**
  * POST /api/cron/social-publish
  *
@@ -27,13 +29,30 @@ export async function POST(request: NextRequest) {
 
   try {
     const token = await refreshIfDue()
-    const result = await runPublishCycle()
-    console.log(
-      `[social-publish] attempted=${result.attempted} published=${result.published}` +
-        (result.blocked ? ` blocked=${result.blocked}` : '') +
-        (token.refreshed ? ' token=refreshed' : '')
-    )
-    return NextResponse.json({ ...result, tokenDaysToExpiry: token.daysToExpiry })
+    // A 10-slide carousel can take longer than the reverse proxy waits
+    // (2026-11-28: the post went out but the caller saw HTTP 504). So answer
+    // within REPLY_WITHIN_MS either way; a cycle still running keeps going in
+    // this long-lived process and logs its outcome. The APPROVED→PUBLISHING
+    // claim keeps a second call from double-posting meanwhile.
+    const cycle = runPublishCycle().then((result) => {
+      console.log(
+        `[social-publish] attempted=${result.attempted} published=${result.published}` +
+          (result.blocked ? ` blocked=${result.blocked}` : '') +
+          (token.refreshed ? ' token=refreshed' : '')
+      )
+      return result
+    })
+    cycle.catch((e) => console.error('[social-publish] failed:', e))
+    const timer = new Promise<'pending'>((r) => setTimeout(() => r('pending'), REPLY_WITHIN_MS))
+    const outcome = await Promise.race([cycle, timer])
+    if (outcome === 'pending') {
+      return NextResponse.json({
+        pending: true,
+        note: 'Publish still running on the server; outcome goes to the app log and the post status.',
+        tokenDaysToExpiry: token.daysToExpiry,
+      })
+    }
+    return NextResponse.json({ ...outcome, tokenDaysToExpiry: token.daysToExpiry })
   } catch (error) {
     console.error('[social-publish] failed:', error)
     return errorResponse('Publish cycle failed', error)
