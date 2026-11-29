@@ -131,6 +131,25 @@ jobs:
             echo "✅ Application restarted"
             
             echo ""
+            echo "📦 Step 6b: Ensuring nginx accepts uploads up to 50MB (default is 1MB → 413)..."
+            # Idempotent drop-in at http level. Bitnami nginx includes server_blocks/*.conf
+            # inside http{}; Debian nginx includes conf.d/*.conf. Rolled back if nginx -t fails.
+            UPLOAD_CONF='client_max_body_size 50M;'
+            for DIR in /opt/bitnami/nginx/conf/server_blocks /etc/nginx/conf.d; do
+              if [ -d "$DIR" ]; then
+                echo "$UPLOAD_CONF" | sudo tee "$DIR/zz-upload-size.conf" > /dev/null
+                echo "  wrote $DIR/zz-upload-size.conf"
+              fi
+            done
+            NGINX_BIN=$(command -v nginx || echo /opt/bitnami/nginx/sbin/nginx)
+            if sudo "$NGINX_BIN" -t 2>&1; then
+              (sudo /opt/bitnami/ctlscript.sh reload nginx 2>/dev/null || sudo systemctl reload nginx 2>/dev/null || sudo "$NGINX_BIN" -s reload) && echo "✅ nginx reloaded with 50MB upload limit"
+            else
+              echo "⚠️  nginx -t failed with the drop-in; removing it"
+              sudo rm -f /opt/bitnami/nginx/conf/server_blocks/zz-upload-size.conf /etc/nginx/conf.d/zz-upload-size.conf
+            fi
+
+            echo ""
             echo "📊 Step 7: Checking application status..."
             sleep 3
             pm2 status
