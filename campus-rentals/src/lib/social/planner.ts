@@ -24,6 +24,8 @@ import type { Slot } from './campaign'
 export interface PlanState {
   /** propertyId → time it last led a post (unit or feature slot). */
   unitLastLed: Map<number, number>
+  /** 'unit' | 'feature' → propertyId → time it last led that kind of slot. */
+  unitLastLedByRole: Map<string, Map<number, number>>
   /** propertyId → rent shown the last time it led a post. */
   unitLastRent: Map<number, number>
   /** photo URL → last time used anywhere. */
@@ -57,6 +59,7 @@ export async function loadPlanState(): Promise<PlanState> {
 
   const state: PlanState = {
     unitLastLed: new Map(),
+    unitLastLedByRole: new Map([['unit', new Map()], ['feature', new Map()]]),
     unitLastRent: new Map(),
     photoLastUsed: new Map(),
     coverLastUsed: new Map(),
@@ -79,8 +82,10 @@ export async function loadPlanState(): Promise<PlanState> {
 
     // Unit and feature posts carry one property id; lineups carry several.
     const ids = (p.sourceRef ?? '').split(',').map(Number).filter(Number.isFinite)
-    if (ids.length === 1 && /:(unit|feature):/.test(p.sourceKey)) {
+    const role = p.sourceKey.match(/:(unit|feature):/)?.[1]
+    if (ids.length === 1 && role) {
       state.unitLastLed.set(ids[0], t)
+      state.unitLastLedByRole.get(role)?.set(ids[0], t)
       const rent = p.caption.match(/\$([\d,]+)\/month/)
       if (rent) state.unitLastRent.set(ids[0], Number(rent[1].replace(/,/g, '')))
     }
@@ -104,7 +109,7 @@ export function recordPlanned(
   at: Date,
   mediaUrls: string[],
   caption: string,
-  led?: { propertyId: number; rent: number },
+  led?: { propertyId: number; rent: number; role: 'unit' | 'feature' },
 ): void {
   const t = at.getTime()
   mediaUrls.forEach((u, i) => {
@@ -115,30 +120,35 @@ export function recordPlanned(
   if (opening) state.openings.push(opening)
   if (led) {
     state.unitLastLed.set(led.propertyId, t)
+    state.unitLastLedByRole.get(led.role)?.set(led.propertyId, t)
     state.unitLastRent.set(led.propertyId, led.rent)
   }
 }
 
 /**
- * The unit to lead a slot: the one featured longest ago (never = first),
- * skipping units led in the last `excludeIds` (the neighbouring slots), so
- * no unit shows up twice in a row and every unit gets its turn. Ties keep
- * campaign order.
+ * The unit to lead a slot: the one that led THIS kind of slot longest ago
+ * (so every unit gets Monday full-listing posts, not just Wednesday features —
+ * plain overall recency let 5 units fall into a fixed Mon/Wed parity), then
+ * the one featured longest ago overall. Units in `excludeIds` (the
+ * neighbouring slots) are skipped, so no unit shows up twice in a row.
+ * Ties keep campaign order.
  */
 export function pickLeadUnit<T extends { unit: { propertyId: number } }>(
   available: T[],
   state: PlanState,
   excludeIds: number[],
+  role: 'unit' | 'feature',
 ): T | null {
   const pool = available.filter((a) => !excludeIds.includes(a.unit.propertyId))
   const from = pool.length > 0 ? pool : available
+  const byRole = state.unitLastLedByRole.get(role) ?? new Map<number, number>()
   let best: T | null = null
-  let bestT = Infinity
+  let bestKey: [number, number] = [Infinity, Infinity]
   for (const a of from) {
-    const t = state.unitLastLed.get(a.unit.propertyId) ?? NEVER
-    if (t < bestT) {
+    const key: [number, number] = [byRole.get(a.unit.propertyId) ?? NEVER, state.unitLastLed.get(a.unit.propertyId) ?? NEVER]
+    if (key[0] < bestKey[0] || (key[0] === bestKey[0] && key[1] < bestKey[1])) {
       best = a
-      bestT = t
+      bestKey = key
     }
   }
   return best
@@ -227,7 +237,7 @@ export function seasonalLine(at: Date): string | null {
   if (at.getTime() >= carnivalStart && at.getTime() <= fat.getTime() + 86_400_000 && mo <= 3) {
     return 'Happy Carnival season from Campus Rentals.'
   }
-  if (mo === 12 && d <= 14) return 'If next year is on your list before the break, this one is worth a look.'
+  if (mo === 12 && d <= 14) return 'Sorting out housing before the break? This one is worth a look.'
   if ((mo === 12 && d >= 15) || (mo === 1 && d <= 5)) return 'Away for the break? Tour requests still go through campusrentalsllc.com.'
   return null
 }
@@ -248,7 +258,7 @@ export function plannedUnitCaption(
     [
       `Now pre-leasing for ${p.moveInLabel}: ${p.address}.`,
       `${p.address} is open for ${p.moveInLabel}.`,
-      `Next year's lease: ${p.address}, available ${p.moveInLabel}.`,
+      `For the 2027–28 lease year: ${p.address}, available ${p.moveInLabel}.`,
       ...(months >= 2 ? [`About ${months} months until move-in, and ${p.address} is still available.`] : []),
     ],
     state,
@@ -294,7 +304,7 @@ export function plannedLineupCaption(
   const variants = [
     ...(n < totalUnits ? [`${n} of ${totalUnits} homes are still open for ${moveInLabel}.`] : []),
     `Still open for ${moveInLabel}: ${homes} near Tulane.`,
-    `Planning for next year? Here is everything we have for ${moveInLabel}.`,
+    `Planning ahead? Here is everything we have for ${moveInLabel}.`,
     `The ${moveInLabel} lineup, as of this week: ${homes}.`,
   ]
   const lines = units.map((u) => `${u.address} — ${u.bedrooms} bd / ${u.bathrooms} ba — ${money(u.price)}/month`)
