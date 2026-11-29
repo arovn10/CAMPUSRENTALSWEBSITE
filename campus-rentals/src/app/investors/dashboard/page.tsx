@@ -396,7 +396,7 @@ export default function InvestorDashboard() {
     const totalEquity = totalEquityToday
 
     const totalDistributions = investmentData.reduce((sum, inv) =>
-      sum + (inv.distributions?.reduce((distSum, dist) => distSum + num(dist.amount), 0) ?? 0), 0
+      sum + (inv.distributions?.reduce((distSum, dist) => distSum + num(dist.amount), 0) ?? 0) + num((inv as any).waterfallDistributed), 0
     )
     // Total return = current value + distributions - invested (consistent with API and reports)
     const totalReturn = totalCurrentValueAll + totalDistributions - totalInvestedOverview
