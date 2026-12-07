@@ -1,0 +1,55 @@
+{
+  "_source": "GET https://abodingo-backend.onrender.com/api/property/campusrentalsnola (public, read-only), captured 2026-12-07; campaign units only, fields used by eligibility/captions",
+  "listings": [
+    {
+      "property_id": 1,
+      "address": "2422 Joseph St",
+      "bedrooms": 4,
+      "bathrooms": 2.0,
+      "price": 4000.0,
+      "squareFeet": 1400,
+      "leaseTerms": "2027-06-01",
+      "school": "Tulane University"
+    },
+    {
+      "property_id": 2,
+      "address": "2424 Joseph St, New Orleans, LA 70115",
+      "bedrooms": 3,
+      "bathrooms": 2.0,
+      "price": 3750.0,
+      "squareFeet": 1200,
+      "leaseTerms": "2027-06-01T05:00:00.000Z",
+      "school": "Tulane University"
+    },
+    {
+      "property_id": 6,
+      "address": "7315 Freret St , New Orleans , LA 70118",
+      "bedrooms": 4,
+      "bathrooms": 2.0,
+      "price": 6800.0,
+      "squareFeet": 1200,
+      "leaseTerms": "2028-06-01T05:00:00.000Z",
+      "school": "Tulane University"
+    },
+    {
+      "property_id": 10,
+      "address": "7700 Burthe St , New Orleans , LA 70118",
+      "bedrooms": 4,
+      "bathrooms": 2.0,
+      "price": 7200.0,
+      "squareFeet": 1600,
+      "leaseTerms": "2027-06-01",
+      "school": "Tulane University"
+    },
+    {
+      "property_id": 11,
+      "address": "7702 Burthe St",
+      "bedrooms": 4,
+      "bathrooms": 2.0,
+      "price": 7200.0,
+      "squareFeet": 1600,
+      "leaseTerms": "2027-06-01",
+      "school": "Tulane University"
+    }
+  ]
+}
