@@ -17,7 +17,8 @@
     "migrate:pending": "tsx scripts/run-pending-migrations.ts",
     "db:migrate": "tsx scripts/run-prisma-migrations.ts",
     "setup:deals-pipeline": "tsx scripts/setup-deals-pipeline.ts",
-    "test:deals-api": "tsx scripts/test-deals-api.ts"
+    "test:deals-api": "tsx scripts/test-deals-api.ts",
+    "test:social": "tsx --test src/lib/social/__tests__/*.test.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

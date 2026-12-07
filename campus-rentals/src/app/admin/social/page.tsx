@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import InstagramConnectPanel from '@/components/social/InstagramConnectPanel'
+import SocialControlsPanel, { type SocialSettingsResponse } from '@/components/social/SocialControlsPanel'
+import { zonedTimeToUtc } from '@/lib/social/campaign'
 import Image from 'next/image'
 import {
   ArrowPathIcon,
@@ -64,6 +66,43 @@ interface Stats {
 
 const STATUS_TABS = ['DRAFT', 'APPROVED', 'PUBLISHED', 'FAILED', 'REJECTED'] as const
 
+const CT = 'America/Chicago'
+
+/** ISO instant → "YYYY-MM-DDTHH:MM" wall-clock in Central time, for a datetime-local input. */
+function toCentralInput(iso: string | null): string {
+  if (!iso) return ''
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: CT,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(new Date(iso))
+  const g = (t: string) => parts.find((p) => p.type === t)?.value ?? ''
+  return `${g('year')}-${g('month')}-${g('day')}T${g('hour')}:${g('minute')}`
+}
+
+/** datetime-local value read as Central time → ISO instant ('' → null). */
+function fromCentralInput(v: string): string | null {
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/)
+  if (!m) return null
+  const [, y, mo, d, h, mi] = m.map(Number)
+  return zonedTimeToUtc(y, mo, d, h, mi, CT).toISOString()
+}
+
+function formatCentral(iso: string): string {
+  return new Date(iso).toLocaleString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone: CT,
+  })
+}
+
 function authHeaders(): HeadersInit {
   const token =
     sessionStorage.getItem('authToken') ||
@@ -81,6 +120,22 @@ export default function SocialReviewPage() {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<Record<string, string>>({})
+  /** Slot being edited alongside the caption, as a Central-time datetime-local value. */
+  const [editingSlot, setEditingSlot] = useState<Record<string, string>>({})
+  const [settings, setSettings] = useState<SocialSettingsResponse | null>(null)
+
+  const loadSettings = useCallback(async () => {
+    try {
+      const res = await fetch('/api/social/settings', { headers: authHeaders() })
+      setSettings(res.ok ? await res.json() : null)
+    } catch {
+      setSettings(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadSettings()
+  }, [loadSettings])
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -136,25 +191,42 @@ export default function SocialReviewPage() {
     }
   }
 
+  function stopEditing(id: string) {
+    setEditing((e) => {
+      const next = { ...e }
+      delete next[id]
+      return next
+    })
+    setEditingSlot((e) => {
+      const next = { ...e }
+      delete next[id]
+      return next
+    })
+  }
+
   async function saveCaption(id: string) {
     const caption = editing[id]
     if (caption === undefined) return
+    const slot = editingSlot[id]
+    const body: Record<string, unknown> = { caption }
+    // Caption and slot are saved together; the slot only when it was edited.
+    if (slot !== undefined) {
+      const post = posts.find((p) => p.id === id)
+      if (slot !== toCentralInput(post?.scheduledFor ?? null)) body.scheduledFor = fromCentralInput(slot)
+    }
     setBusyId(id)
     try {
       const res = await fetch(`/api/social/drafts/${id}`, {
         method: 'PATCH',
         headers: authHeaders(),
-        body: JSON.stringify({ caption }),
+        body: JSON.stringify(body),
       })
       if (res.ok) {
-        setEditing((e) => {
-          const next = { ...e }
-          delete next[id]
-          return next
-        })
+        stopEditing(id)
         await load()
       } else {
-        setError('Could not save the caption.')
+        const json = await res.json().catch(() => ({}))
+        setError(json.error || 'Could not save the caption.')
       }
     } finally {
       setBusyId(null)
@@ -169,7 +241,7 @@ export default function SocialReviewPage() {
         headers: authHeaders(),
         body: JSON.stringify({ generate: true }),
       })
-      await load()
+      await Promise.all([load(), loadSettings()])
     } finally {
       setLoading(false)
     }
@@ -219,6 +291,8 @@ export default function SocialReviewPage() {
         )}
         {error && <Banner tone="error">{error}</Banner>}
 
+        <SocialControlsPanel headers={authHeaders} settings={settings} onSaved={loadSettings} />
+
         <div className="mb-4 flex flex-wrap items-center gap-2">
           {STATUS_TABS.map((s) => (
             <button
@@ -239,6 +313,25 @@ export default function SocialReviewPage() {
             Generate drafts
           </button>
         </div>
+        {settings && (
+          <div className="mb-4 flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs text-gray-500">
+            <span>
+              Last generated:{' '}
+              {settings.lastGenerated
+                ? `${formatCentral(settings.lastGenerated.at)} CT${
+                    settings.lastGenerated.approximate
+                      ? ' (approximate — newest draft)'
+                      : settings.lastGenerated.queued !== null
+                        ? ` · ${settings.lastGenerated.queued} draft${settings.lastGenerated.queued === 1 ? '' : 's'} created${
+                            settings.lastGenerated.source === 'cron' ? ' (scheduled run)' : ''
+                          }`
+                        : ''
+                  }`
+                : 'never'}
+            </span>
+            <span>Cadence: {settings.cadence}</span>
+          </div>
+        )}
 
         {loading ? (
           <p className="py-12 text-center text-gray-500">Loading…</p>
@@ -254,15 +347,7 @@ export default function SocialReviewPage() {
                   {post.sourceRef && <span className="text-gray-400">#{post.sourceRef}</span>}
                   {post.scheduledFor && (
                     <span className="rounded bg-blue-50 px-2 py-1 font-medium text-blue-700">
-                      Slot:{' '}
-                      {new Date(post.scheduledFor).toLocaleString('en-US', {
-                        weekday: 'short',
-                        month: 'short',
-                        day: 'numeric',
-                        hour: 'numeric',
-                        minute: '2-digit',
-                        timeZone: 'America/Chicago',
-                      })}
+                      Slot: {formatCentral(post.scheduledFor)} CT
                     </span>
                   )}
                   {post.igPermalink && (
@@ -300,6 +385,16 @@ export default function SocialReviewPage() {
                       rows={6}
                       className="w-full rounded-lg border border-gray-300 p-3 text-sm"
                     />
+                    <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-gray-700">
+                      Publish slot
+                      <input
+                        type="datetime-local"
+                        value={editingSlot[post.id] ?? toCentralInput(post.scheduledFor)}
+                        onChange={(e) => setEditingSlot((s) => ({ ...s, [post.id]: e.target.value }))}
+                        className="rounded border border-gray-300 px-2 py-1"
+                      />
+                      <span className="text-xs text-gray-500">Central time · blank = no slot (goes out at the next publish run once approved)</span>
+                    </label>
                     <div className="mt-2 flex gap-2">
                       <button
                         onClick={() => saveCaption(post.id)}
@@ -309,13 +404,7 @@ export default function SocialReviewPage() {
                         Save
                       </button>
                       <button
-                        onClick={() =>
-                          setEditing((s) => {
-                            const next = { ...s }
-                            delete next[post.id]
-                            return next
-                          })
-                        }
+                        onClick={() => stopEditing(post.id)}
                         className="rounded-lg px-3 py-1.5 text-sm text-gray-600"
                       >
                         Cancel
@@ -397,7 +486,7 @@ export default function SocialReviewPage() {
                       onClick={() => setEditing((s) => ({ ...s, [post.id]: post.caption }))}
                       className="rounded-lg px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-50"
                     >
-                      Edit caption
+                      Edit caption / slot
                     </button>
                   </div>
                 )}

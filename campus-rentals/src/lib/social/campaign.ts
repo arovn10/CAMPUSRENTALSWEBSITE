@@ -122,13 +122,100 @@ export interface Slot {
 /**
  * Publish runs at 14:30 UTC Mon/Wed/Fri — 8:30am CST / 9:30am CDT (Alec,
  * 2026-11-22: mornings; was 5:30pm). A slot opens at 14:00 UTC so the run
- * that day finds it due.
+ * that day finds it due. This is the LEGACY schedule, used verbatim whenever no
+ * `publish_schedule` setting has been saved at /admin/social.
  */
 const SLOT_HOUR_UTC = 14
 const ROLE_BY_WEEKDAY: Record<number, SlotRole> = { 1: 'unit', 3: 'feature', 5: 'lineup' }
 
 /** Drafts need time to be reviewed; a slot closer than this is not drafted for. */
 const REVIEW_LEAD_HOURS = 12
+
+/**
+ * An admin-chosen publishing schedule (social_settings key `publish_schedule`).
+ * `days` are JS weekdays (0 = Sunday … 6 = Saturday); `time` is HH:MM wall-clock
+ * time in `timezone` (DST-aware, so 08:00 stays 08:00 CT all year).
+ */
+export interface PublishSchedule {
+  days: number[]
+  time: string
+  timezone: string
+}
+
+export const SCHEDULE_SETTING = 'publish_schedule'
+export const SCHEDULE_TIMEZONE = 'America/Chicago'
+
+/** What /admin/social shows when nothing is saved: today's Mon/Wed/Fri morning cadence. */
+export const DEFAULT_SCHEDULE: PublishSchedule = { days: [1, 3, 5], time: '08:00', timezone: SCHEDULE_TIMEZONE }
+
+const SLOT_ROLES: SlotRole[] = ['unit', 'feature', 'lineup']
+
+/** Days in week order Monday-first (Sunday last), de-duplicated. */
+export function orderedDays(days: number[]): number[] {
+  return Array.from(new Set(days)).sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
+}
+
+/**
+ * Role per chosen weekday. Rule: take the chosen days in week order, Monday
+ * first and Sunday last, and assign unit → feature → lineup, cycling.
+ *   Mon/Wed/Fri       → unit / feature / lineup (today's behaviour)
+ *   Tue/Thu           → unit / feature (no lineup that week)
+ *   Mon/Tue/Thu/Fri   → unit / feature / lineup / unit
+ */
+export function rolesForDays(days: number[]): Record<number, SlotRole> {
+  const out: Record<number, SlotRole> = {}
+  orderedDays(days).forEach((d, i) => {
+    out[d] = SLOT_ROLES[i % SLOT_ROLES.length]
+  })
+  return out
+}
+
+/** Server-side validation for a schedule coming from the admin UI. Null = invalid. */
+export function parseSchedule(raw: unknown): PublishSchedule | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (!Array.isArray(r.days) || r.days.length === 0 || r.days.length > 7) return null
+  const days = r.days.map(Number)
+  if (!days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) return null
+  if (typeof r.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(r.time)) return null
+  // Only Central time is offered in the UI; anything else is rejected rather than guessed at.
+  const timezone = r.timezone === undefined ? SCHEDULE_TIMEZONE : r.timezone
+  if (timezone !== SCHEDULE_TIMEZONE) return null
+  return { days: orderedDays(days), time: r.time, timezone }
+}
+
+/** Minutes `timeZone` is ahead of UTC at instant `t` (negative for the Americas). */
+function tzOffsetMinutes(t: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(new Date(t))
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value)
+  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'))
+  return Math.round((asUtc - Math.floor(t / 1000) * 1000) / 60_000)
+}
+
+/** The UTC instant of wall-clock `y-m-d hh:mm` in `timeZone`. */
+export function zonedTimeToUtc(y: number, m: number, d: number, hh: number, mm: number, timeZone: string): Date {
+  const guess = Date.UTC(y, m - 1, d, hh, mm)
+  let t = guess - tzOffsetMinutes(guess, timeZone) * 60_000
+  // Second pass settles instants near a DST change.
+  t = guess - tzOffsetMinutes(t, timeZone) * 60_000
+  return new Date(t)
+}
+
+/** Calendar date (Y, M, D) of instant `t` in `timeZone`. */
+function zonedDate(t: Date, timeZone: string): [number, number, number] {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(t)
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value)
+  return [get('year'), get('month'), get('day')]
+}
 
 function isoWeek(d: Date): number {
   const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))
@@ -139,22 +226,57 @@ function isoWeek(d: Date): number {
 }
 
 /**
- * The next `count` Mon/Wed/Fri slots at least REVIEW_LEAD_HOURS away.
- * Default is draftHorizonSlots() — five weeks, so a month is always queued
- * (Alec, 2026-11-28: plan the month ahead, not one week at a time).
+ * The next `count` publishing slots at least REVIEW_LEAD_HOURS away.
+ * Default count is draftHorizonSlots() — five weeks, so a month is always
+ * queued (Alec, 2026-11-28: plan the month ahead, not one week at a time).
+ *
+ * Pure: the caller loads the saved schedule (social_settings
+ * `publish_schedule`) and passes it in. With no schedule — the default — this
+ * is exactly the legacy Mon/Wed/Fri 14:00 UTC behaviour, so nothing changes
+ * until an admin saves one. With a schedule, slots fall on the chosen weekdays
+ * at the chosen wall-clock time in its timezone, roles per rolesForDays().
  */
-export function upcomingSlots(now = new Date(), count = draftHorizonSlots()): Slot[] {
+export function upcomingSlots(now = new Date(), count = draftHorizonSlots(), schedule?: PublishSchedule | null): Slot[] {
   const earliest = now.getTime() + REVIEW_LEAD_HOURS * 3_600_000
   const out: Slot[] = []
-  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), SLOT_HOUR_UTC))
-  const maxDays = Math.ceil(count / 3) * 7 + 7
-  for (let i = 0; i < maxDays && out.length < count; i++, d.setUTCDate(d.getUTCDate() + 1)) {
-    const role = ROLE_BY_WEEKDAY[d.getUTCDay()]
-    if (!role || d.getTime() < earliest) continue
-    const at = new Date(d)
-    out.push({ role, at, day: at.toISOString().slice(0, 10), week: isoWeek(at) })
+
+  if (!schedule) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), SLOT_HOUR_UTC))
+    const maxDays = Math.ceil(count / 3) * 7 + 7
+    for (let i = 0; i < maxDays && out.length < count; i++, d.setUTCDate(d.getUTCDate() + 1)) {
+      const role = ROLE_BY_WEEKDAY[d.getUTCDay()]
+      if (!role || d.getTime() < earliest) continue
+      const at = new Date(d)
+      out.push({ role, at, day: at.toISOString().slice(0, 10), week: isoWeek(at) })
+    }
+    return out
+  }
+
+  const roles = rolesForDays(schedule.days)
+  const perWeek = Math.max(1, Object.keys(roles).length)
+  const [hh, mm] = schedule.time.split(':').map(Number)
+  const [y, m, d0] = zonedDate(now, schedule.timezone)
+  const maxDays = Math.ceil(count / perWeek) * 7 + 7
+  for (let i = 0; i < maxDays && out.length < count; i++) {
+    // A calendar date's weekday does not depend on timezone, so walk dates in UTC.
+    const cal = new Date(Date.UTC(y, m - 1, d0 + i))
+    const role = roles[cal.getUTCDay()]
+    if (!role) continue
+    const at = zonedTimeToUtc(cal.getUTCFullYear(), cal.getUTCMonth() + 1, cal.getUTCDate(), hh, mm, schedule.timezone)
+    if (at.getTime() < earliest) continue
+    out.push({ role, at, day: cal.toISOString().slice(0, 10), week: isoWeek(cal) })
   }
   return out
+}
+
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** "Mon/Wed/Fri at 8:00 AM CT" — for the admin screen. */
+export function describeSchedule(s: PublishSchedule): string {
+  const [hh, mm] = s.time.split(':').map(Number)
+  const h12 = hh % 12 === 0 ? 12 : hh % 12
+  const time = `${h12}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'AM' : 'PM'}`
+  return `${orderedDays(s.days).map((d) => DAY_NAMES[d]).join('/')} at ${time} CT`
 }
 
 /**

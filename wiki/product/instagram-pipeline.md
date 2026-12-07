@@ -143,3 +143,33 @@ our own account. Not the Deal Radar app.
    approved post before setting `SOCIAL_PUBLISHING_ENABLED=true`.
 4. Apply `scripts/add-social-instagram-pipeline.sql` (idempotent; runs via
    `npm run migrate:pending` on deploy).
+
+## Admin generation controls (branch `ethel/social-controls`, 2026-12-07 — not deployed yet)
+
+All stored in `social_settings` (no migration); every reader falls back to the
+built-in default, so an unset key = the old behaviour. Loaders: `src/lib/social/controls.ts`;
+API: `GET/POST /api/social/settings` (admin/manager; whitelisted keys only — it
+cannot touch `publishing_enabled` or credentials).
+
+| Key | What | Default |
+|---|---|---|
+| `publish_schedule` | `{days, time, timezone}` — slot weekdays + CT wall-clock time; roles unit→feature→lineup over the chosen days, Monday-first, cycling | unset = legacy Mon/Wed/Fri **14:00 UTC** (8 CST / 9 CDT) |
+| `caption_templates` | per-template overrides, `{token}` placeholders (`TEMPLATE_DEFS` in `captions.ts`) | built-in text |
+| `caption_question` / `caption_cta` | appended to listing-type captions; CTA `{keyword}` = house number (2422) — lineups use `TOUR` | room-choice question / `DM '{keyword}' and we'll send the tour link.` |
+| `excluded_units` | `[{propertyId?, address?, reason?}]` — never drafted; open drafts/lineups showing one are withdrawn | seeded: 2424 Joseph St (#2) |
+| `last_generated_at` | `{at, queued, source}` written by manual + cron generation | — |
+
+Things a future session must know:
+- **The listings feed has no leased/status field.** `leaseTerms` is a next-availability
+  date derived from the CURRENT lease, so a lease signed for the next term but not yet
+  in Abodingo is invisible (2424 Joseph showed available for 2027-06-01 after being
+  leased). It is wrong the other way too (7315 Freret shows 2028-06-01 while open for
+  2027). Never filter on it — use `excluded_units` (`src/lib/social/eligibility.ts`).
+- Campaign captions are rendered by `planner.ts` (`planned*Caption`) through the
+  `captions.ts` templates; campaign templates must start with `{opening}` or the
+  no-repeat-openings rule breaks (save-time validation enforces it).
+- The publish job's own timing is still hardcoded in `.github/workflows/social-pipeline.yml`
+  (`30 14 * * 1,3,5`) and `publish.ts` treats a post as due ≤12h before / ≤48h after its
+  slot. A custom schedule off Mon/Wed/Fri mornings therefore publishes at the next run.
+- Tests: `npm run test:social` (node:test via tsx, `src/lib/social/__tests__/`).
+  Live read-only eligibility dry run: `npx tsx scripts/social-eligibility-dryrun.ts`.

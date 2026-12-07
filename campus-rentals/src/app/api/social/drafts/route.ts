@@ -4,6 +4,7 @@ import type { Prisma, SocialPostStatus } from '@prisma/client'
 import { requireSocialReviewer, errorResponse } from '@/lib/social/guard'
 import { validateCaption } from '@/lib/social/compliance'
 import { generateDrafts } from '@/lib/social/candidates'
+import { recordGeneration } from '@/lib/social/controls'
 
 // Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
 // route handlers never serve stale DB reads.
@@ -80,6 +81,7 @@ export async function POST(request: NextRequest) {
     if (body?.generate === true) {
       const kinds = Array.isArray(body.kinds) && body.kinds.length > 0 ? body.kinds : undefined
       const result = await generateDrafts(kinds)
+      await recordGeneration(result.queued, 'manual', gate.user.email ?? gate.user.id)
       return NextResponse.json({ generated: result })
     }
 

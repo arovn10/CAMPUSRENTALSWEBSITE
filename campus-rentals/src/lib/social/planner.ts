@@ -20,6 +20,16 @@
  */
 import { prisma } from '@/lib/prisma'
 import type { Slot } from './campaign'
+import {
+  DEFAULT_CAPTION_SETTINGS,
+  LINEUP_KEYWORD,
+  dmKeyword,
+  lineupLines,
+  perBedroom,
+  renderCaptionFromTemplate,
+  specLine,
+  type CaptionSettings,
+} from './captions'
 
 export interface PlanState {
   /** propertyId → time it last led a post (unit or feature slot). */
@@ -243,8 +253,9 @@ export function seasonalLine(at: Date): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// Captions. Same facts as captions.ts (all from the live listing), but the
-// opening line varies against history and a context line may be added.
+// Captions. Same templates as captions.ts (admin-editable; all facts from the
+// live listing), but the {opening} varies against history and a {seasonal}
+// context line may be added.
 // ---------------------------------------------------------------------------
 
 export function plannedUnitCaption(
@@ -252,6 +263,7 @@ export function plannedUnitCaption(
   at: Date,
   state: PlanState,
   propertyId: number,
+  settings: CaptionSettings = DEFAULT_CAPTION_SETTINGS,
 ): string {
   const months = monthsUntil(at, p.moveIn)
   const opening = pickOpening(
@@ -263,33 +275,53 @@ export function plannedUnitCaption(
     ],
     state,
   )
-  const beds = p.bedrooms === 1 ? '1 bedroom' : `${p.bedrooms} bedrooms`
-  const baths = p.bathrooms === 1 ? '1 bath' : `${p.bathrooms} baths`
-  const spec = [beds, baths, p.squareFeet ? `${p.squareFeet.toLocaleString('en-US')} sq ft` : null]
-    .filter(Boolean)
-    .join(' · ')
+  const spec = specLine(p.bedrooms, p.bathrooms, p.squareFeet)
   const prev = state.unitLastRent.get(propertyId)
   const rentLine =
     prev && p.price < prev
       ? `${spec} — now ${money(p.price)}/month (was ${money(prev)}).`
       : `${spec} — ${money(p.price)}/month.`
-  return [opening, rentLine, seasonalLine(at), 'Photos, details and tour requests are on campusrentalsllc.com.']
-    .filter(Boolean)
-    .join('\n\n')
+  return renderCaptionFromTemplate(
+    'campaignUnit',
+    {
+      opening,
+      address: p.address,
+      moveIn: p.moveInLabel,
+      beds: String(p.bedrooms),
+      baths: String(p.bathrooms),
+      spec,
+      rent: money(p.price),
+      rentLine,
+      perBedroom: perBedroom(p.price, p.bedrooms),
+      seasonal: seasonalLine(at),
+      keyword: dmKeyword(p.address),
+    },
+    settings,
+  )
 }
 
 export function plannedFeatureCaption(
   p: { address: string; highlight: string; moveInLabel: string },
   at: Date,
   state: PlanState,
+  settings: CaptionSettings = DEFAULT_CAPTION_SETTINGS,
 ): string {
   const opening = pickOpening(
     [`A closer look at ${p.address}.`, `Inside ${p.address}.`, `What stands out at ${p.address}.`],
     state,
   )
-  return [opening, p.highlight, seasonalLine(at), `Available ${p.moveInLabel}. See it on campusrentalsllc.com.`]
-    .filter(Boolean)
-    .join('\n\n')
+  return renderCaptionFromTemplate(
+    'campaignFeature',
+    {
+      opening,
+      address: p.address,
+      highlight: p.highlight,
+      moveIn: p.moveInLabel,
+      seasonal: seasonalLine(at),
+      keyword: dmKeyword(p.address),
+    },
+    settings,
+  )
 }
 
 export function plannedLineupCaption(
@@ -298,6 +330,7 @@ export function plannedLineupCaption(
   moveInLabel: string,
   at: Date,
   state: PlanState,
+  settings: CaptionSettings = DEFAULT_CAPTION_SETTINGS,
 ): string {
   const n = units.length
   const homes = n === 1 ? 'one home' : `${n} homes`
@@ -307,10 +340,18 @@ export function plannedLineupCaption(
     `Planning ahead? Here is everything we have for ${moveInLabel}.`,
     `The ${moveInLabel} lineup, as of this week: ${homes}.`,
   ]
-  const lines = units.map((u) => `${u.address} — ${u.bedrooms} bd / ${u.bathrooms} ba — ${money(u.price)}/month`)
-  return [pickOpening(variants, state), lines.join('\n'), seasonalLine(at), 'Tours and applications through campusrentalsllc.com.']
-    .filter(Boolean)
-    .join('\n\n')
+  return renderCaptionFromTemplate(
+    'campaignLineup',
+    {
+      opening: pickOpening(variants, state),
+      units: lineupLines(units, settings),
+      moveIn: moveInLabel,
+      count: String(n),
+      seasonal: seasonalLine(at),
+      keyword: LINEUP_KEYWORD,
+    },
+    settings,
+  )
 }
 
 /** Neighbouring slots' lead units, for the no-repeat rule. */

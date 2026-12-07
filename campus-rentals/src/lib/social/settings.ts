@@ -16,3 +16,8 @@ export async function setSetting(key: string, value: string, updatedBy?: string)
     create: { key, value, updatedBy: updatedBy ?? null },
   })
 }
+
+/** Remove a setting so its reader falls back to the built-in default. */
+export async function deleteSetting(key: string): Promise<void> {
+  await prisma.socialSetting.deleteMany({ where: { key } })
+}
