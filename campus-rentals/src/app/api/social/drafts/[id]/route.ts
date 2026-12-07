@@ -50,7 +50,17 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
           .filter((u: unknown): u is string => typeof u === 'string' && u.startsWith('https://'))
           .slice(0, 10)
       } else if (key === 'scheduledFor') {
-        data.scheduledFor = value ? new Date(String(value)) : null
+        // ISO datetime (with offset) or null to clear. An unparseable value is
+        // rejected rather than stored as an Invalid Date.
+        if (value === null || value === '') {
+          data.scheduledFor = null
+        } else {
+          const when = typeof value === 'string' ? new Date(value) : null
+          if (!when || !Number.isFinite(when.getTime())) {
+            return NextResponse.json({ error: 'scheduledFor must be an ISO date-time' }, { status: 400 })
+          }
+          data.scheduledFor = when
+        }
       } else if (typeof value === 'string') {
         data[key] = value
       }

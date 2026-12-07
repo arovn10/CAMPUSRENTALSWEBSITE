@@ -21,10 +21,14 @@ import {
   neighborhoodCaption,
   pickHashtags,
   poolsFor,
+  DEFAULT_CAPTION_SETTINGS,
+  type CaptionSettings,
 } from './captions'
 import { DEVELOPMENT_TOPICS, NEIGHBORHOOD_TOPICS } from './editorial'
 import { maxOpenDrafts } from './config'
-import { activeCampaign, upcomingSlots, SLOT_STALE_HOURS, type Campaign, type Slot } from './campaign'
+import { activeCampaign, upcomingSlots, SLOT_STALE_HOURS, type Campaign, type PublishSchedule, type Slot } from './campaign'
+import { classifyCampaignUnits, isPostableListing, type ExcludedUnit } from './eligibility'
+import { loadCaptionSettings, loadExcludedUnits, loadSchedule } from './controls'
 import {
   loadPlanState,
   recordPlanned,
@@ -63,6 +67,8 @@ export interface GenerationResult {
   withdrawn?: number
   /** Listing-feed facts that disagree with the campaign — fix them in Abodingo. */
   dataWarnings?: string[]
+  /** Campaign units left out because they are on the admin exclusion list. */
+  excludedUnits?: string[]
 }
 
 /** Year-week stamp, so the same listing can recur in a later week but not twice in one. */
@@ -84,12 +90,7 @@ function amenityList(p: Property): string[] {
     .filter((s) => s.length > 1 && s.length < 40)
 }
 
-/** A listing is postable only if it has a price, beds and at least one photo. */
-function isPostableListing(p: Property): boolean {
-  return Boolean(p.price > 0 && p.bedrooms > 0 && p.address)
-}
-
-async function listingCandidates(): Promise<Candidate[]> {
+async function listingCandidates(settings: CaptionSettings, excluded: ExcludedUnit[]): Promise<Candidate[]> {
   const properties = await fetchProperties().catch((e) => {
     console.error('[social] listing fetch failed:', e)
     return [] as Property[]
@@ -99,6 +100,7 @@ async function listingCandidates(): Promise<Candidate[]> {
 
   for (const p of properties) {
     if (!isPostableListing(p)) continue
+    if (classifyCampaignUnits([{ propertyId: p.property_id, label: p.address }], [p], excluded)[0].reason !== 'eligible') continue
 
     const photos = await fetchPropertyPhotos(p.property_id).catch(() => [])
     const urls = photos
@@ -119,7 +121,7 @@ async function listingCandidates(): Promise<Candidate[]> {
       squareFeet: p.squareFeet || null,
       school: p.school,
       amenities: amenityList(p),
-    })
+    }, settings)
     const sourceKey = `listing:${p.property_id}:${week}`
     out.push({
       kind: 'LISTING',
@@ -135,14 +137,19 @@ async function listingCandidates(): Promise<Candidate[]> {
   return out
 }
 
-async function photoFeatureCandidates(): Promise<Candidate[]> {
+async function photoFeatureCandidates(settings: CaptionSettings, excluded: ExcludedUnit[]): Promise<Candidate[]> {
   const properties = await fetchProperties().catch(() => [] as Property[])
   const week = weekStamp()
   const out: Candidate[] = []
 
   // One feature per run, rotated by week so the same property is not featured
   // every cycle. Only properties with a real photo set are eligible.
-  const eligible = properties.filter((p) => p.address && p.photo)
+  const eligible = properties.filter(
+    (p) =>
+      p.address &&
+      p.photo &&
+      classifyCampaignUnits([{ propertyId: p.property_id, label: p.address }], [p], excluded)[0].reason !== 'excluded-by-admin-list',
+  )
   if (eligible.length === 0) return out
 
   const index = Number.parseInt(week.slice(-2), 10) % eligible.length
@@ -165,7 +172,7 @@ async function photoFeatureCandidates(): Promise<Candidate[]> {
       address: p.address,
       highlight: `${p.bedrooms} bedrooms, ${p.bathrooms} baths, and the light these Uptown houses get in the afternoon.`,
       school: p.school,
-    }),
+    }, settings),
     hashtags: pickHashtags(sourceKey, poolsFor('PHOTO_FEATURE', p.school)),
     mediaUrls: urls,
     altText: `Interior and exterior photos of ${p.address}`,
@@ -180,7 +187,7 @@ async function photoFeatureCandidates(): Promise<Candidate[]> {
  * queued so the copy is ready and waiting rather than written under time
  * pressure, and the publish path refuses any post with no media.
  */
-function editorialCandidates(): Candidate[] {
+function editorialCandidates(settings: CaptionSettings): Candidate[] {
   const week = weekStamp()
   const weekNum = Number.parseInt(week.slice(-2), 10)
 
@@ -194,7 +201,7 @@ function editorialCandidates(): Candidate[] {
     {
       kind: 'DEVELOPMENT' as const,
       format: 'IMAGE' as const,
-      caption: developmentCaption({ title: dev.title, update: dev.body }),
+      caption: developmentCaption({ title: dev.title, update: dev.body }, settings),
       hashtags: pickHashtags(devKey, poolsFor('DEVELOPMENT')),
       mediaUrls: [],
       sourceKey: devKey,
@@ -203,7 +210,7 @@ function editorialCandidates(): Candidate[] {
     {
       kind: 'NEIGHBORHOOD' as const,
       format: 'IMAGE' as const,
-      caption: neighborhoodCaption({ title: hood.title, body: hood.body }),
+      caption: neighborhoodCaption({ title: hood.title, body: hood.body }, settings),
       hashtags: pickHashtags(hoodKey, poolsFor('NEIGHBORHOOD')),
       mediaUrls: [],
       sourceKey: hoodKey,
@@ -241,35 +248,63 @@ async function listingPhotoUrls(propertyId: number, max: number, curated?: numbe
 
 interface CampaignBuild {
   candidates: Candidate[]
-  /** Campaign units (by property id) still in the listings feed. */
+  /** Campaign units (by property id) still in the listings feed and not excluded. */
   listedIds: Set<number>
+  /** Campaign units on the admin exclusion list. */
+  excludedIds: Set<number>
   dataWarnings: string[]
+  excludedLabels: string[]
 }
 
+export interface CampaignControls {
+  schedule: PublishSchedule | null
+  captions: CaptionSettings
+  excluded: ExcludedUnit[]
+}
+
+const DEFAULT_CONTROLS: CampaignControls = { schedule: null, captions: DEFAULT_CAPTION_SETTINGS, excluded: [] }
+
 /**
- * Drafts for the coming Mon/Wed/Fri slots of a leasing campaign (five weeks). Every
- * fact in the copy comes from the live listing; the campaign only decides
- * which units, which day, and the move-in date.
+ * Drafts for the coming publishing slots of a leasing campaign (five weeks).
+ * Every fact in the copy comes from the live listing; the campaign only
+ * decides which units, which day, and the move-in date. Eligibility (admin
+ * exclusion list first, then presence in the feed) is eligibility.ts.
+ *
+ * `beforePlan` runs after eligibility is known and before any slot is
+ * planned — generateDrafts withdraws drafts for excluded/delisted units there,
+ * so their slots are refilled in the same run.
  */
-async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild> {
+async function campaignCandidates(
+  c: Campaign,
+  now: Date,
+  controls: CampaignControls = DEFAULT_CONTROLS,
+  beforePlan?: (listedIds: Set<number>, excludedIds: Set<number>) => Promise<void>,
+): Promise<CampaignBuild> {
   const properties = await fetchProperties().catch((e) => {
     console.error('[social] listing fetch failed:', e)
     return null
   })
-  // A failed fetch must not read as "every unit leased" — withdraw nothing.
-  if (!properties) {
-    return { candidates: [], listedIds: new Set(c.units.map((u) => u.propertyId)), dataWarnings: ['listing feed unreachable; nothing drafted'] }
+  const classifiedNoFeed = classifyCampaignUnits(c.units, [], controls.excluded)
+  const excludedIds = new Set(classifiedNoFeed.filter((r) => r.reason === 'excluded-by-admin-list').map((r) => r.unit.propertyId))
+  const excludedLabels = c.units.filter((u) => excludedIds.has(u.propertyId)).map((u) => u.label)
+  // A failed fetch must not read as "every unit leased" — withdraw nothing
+  // except what the admin explicitly excluded.
+  if (!properties || properties.length === 0) {
+    const listedIds = new Set(c.units.map((u) => u.propertyId).filter((id) => !excludedIds.has(id)))
+    if (beforePlan) await beforePlan(listedIds, excludedIds)
+    return { candidates: [], listedIds, excludedIds, excludedLabels, dataWarnings: ['listing feed unreachable; nothing drafted'] }
   }
 
-  const byId = new Map(properties.map((p) => [p.property_id, p]))
   const dataWarnings: string[] = []
-  const available = c.units.flatMap((u) => {
-    const p = byId.get(u.propertyId)
-    if (!p) return []
-    if (!isPostableListing(p)) {
+  const available = classifyCampaignUnits(c.units, properties, controls.excluded).flatMap((row) => {
+    const u = row.unit
+    if (row.reason === 'listing-incomplete') {
       dataWarnings.push(`${u.label}: listing is missing price, beds or address — skipped`)
-      return []
     }
+    if (row.reason !== 'eligible' || !row.listing) return []
+    const p = row.listing
+    // Availability dates are informational only — see eligibility.ts for why
+    // they cannot decide inclusion.
     const terms = (p.leaseTerms ?? '').slice(0, 10)
     if (terms !== c.moveIn) {
       dataWarnings.push(`${u.label}: listing says available ${terms || '(blank)'}, campaign says ${c.moveIn}`)
@@ -277,6 +312,7 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
     return [{ unit: u, p }]
   })
   const listedIds = new Set(available.map((a) => a.unit.propertyId))
+  if (beforePlan) await beforePlan(listedIds, excludedIds)
 
   // Plan the whole horizon as one sequence, informed by every past and queued
   // post (planner.ts): least-recently-featured unit leads, photos the last post
@@ -291,7 +327,7 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
     return photoCache.get(id) ?? []
   }
 
-  for (const slot of upcomingSlots(now)) {
+  for (const slot of upcomingSlots(now, undefined, controls.schedule)) {
     const base = `campaign:${c.slug}:${slot.role}:${slot.day}`
 
     // Already planned for this slot (queued, approved or sent): keep it, and
@@ -328,6 +364,7 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
         c.moveInLabel,
         slot.at,
         state,
+        controls.captions,
       )
       const mediaUrls = covers.slice(0, 10)
       candidates.push({
@@ -337,7 +374,9 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
         hashtags: pickHashtags(base, poolsFor('LISTING', 'Tulane University')),
         mediaUrls,
         altText: `Exterior photos of ${available.length} homes near Tulane available ${c.moveInLabel}`,
-        sourceKey: base,
+        // Keyed by the homes listed too, so a lineup withdrawn because one of
+        // its homes was excluded can be replaced for the same day (sourceKey is unique).
+        sourceKey: `${base}:${lineup.map((a) => a.p.property_id).join('-')}`,
         sourceRef: lineup.map((a) => a.p.property_id).join(','),
         scheduledFor: slot.at,
       })
@@ -367,6 +406,7 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
         slot.at,
         state,
         p.property_id,
+        controls.captions,
       )
       candidates.push({
         kind: 'LISTING',
@@ -382,7 +422,7 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
       recordPlanned(state, slot.at, urls, caption, { propertyId: p.property_id, rent: p.price, role: 'unit' })
     } else {
       if (urls.length < 2) continue
-      const caption = plannedFeatureCaption({ address: unit.label, highlight: unit.highlight, moveInLabel: c.moveInLabel }, slot.at, state)
+      const caption = plannedFeatureCaption({ address: unit.label, highlight: unit.highlight, moveInLabel: c.moveInLabel }, slot.at, state, controls.captions)
       candidates.push({
         kind: 'PHOTO_FEATURE',
         format: 'CAROUSEL',
@@ -399,15 +439,22 @@ async function campaignCandidates(c: Campaign, now: Date): Promise<CampaignBuild
     planned.push({ slot, ids: [p.property_id] })
   }
 
-  return { candidates, listedIds, dataWarnings }
+  return { candidates, listedIds, excludedIds, excludedLabels, dataWarnings }
 }
 
 /**
  * Withdraw unpublished campaign posts that should no longer go out: the unit
- * left the listings feed (leased), or the slot passed without publishing.
- * Withdrawn posts become REJECTED with the reason, so the queue says why.
+ * left the listings feed (leased), an admin put it on the exclusion list (any
+ * post that shows it — lineups included), or the slot passed without
+ * publishing. Withdrawn posts become REJECTED with the reason, so the queue
+ * says why.
  */
-async function withdrawStaleCampaignPosts(c: Campaign, listedIds: Set<number>, now: Date): Promise<number> {
+async function withdrawStaleCampaignPosts(
+  c: Campaign,
+  listedIds: Set<number>,
+  now: Date,
+  excludedIds: Set<number> = new Set(),
+): Promise<number> {
   const open = await prisma.socialPost.findMany({
     where: { status: { in: ['DRAFT', 'APPROVED'] }, sourceKey: { startsWith: `campaign:${c.slug}:` } },
     select: { id: true, sourceRef: true, scheduledFor: true },
@@ -416,16 +463,19 @@ async function withdrawStaleCampaignPosts(c: Campaign, listedIds: Set<number>, n
   let withdrawn = 0
   for (const post of open) {
     const ids = (post.sourceRef ?? '').split(',').map(Number).filter(Number.isFinite)
+    const excluded = ids.some((id) => excludedIds.has(id))
     const goneUnit = ids.length === 1 && !listedIds.has(ids[0])
     const lapsed = post.scheduledFor !== null && post.scheduledFor.getTime() < staleBefore
-    if (!goneUnit && !lapsed) continue
+    if (!excluded && !goneUnit && !lapsed) continue
     const res = await prisma.socialPost.updateMany({
       where: { id: post.id, status: { in: ['DRAFT', 'APPROVED'] } },
       data: {
         status: 'REJECTED',
-        rejectionReason: goneUnit
-          ? 'Withdrawn automatically: unit is no longer listed (leased or unpublished).'
-          : 'Withdrawn automatically: its campaign slot passed without publishing.',
+        rejectionReason: excluded
+          ? 'Withdrawn automatically: shows a unit on the /admin/social exclusion list (leased).'
+          : goneUnit
+            ? 'Withdrawn automatically: unit is no longer listed (leased or unpublished).'
+            : 'Withdrawn automatically: its campaign slot passed without publishing.',
       },
     })
     withdrawn += res.count
@@ -452,15 +502,26 @@ export async function generateDrafts(kinds?: SocialPostKind[]): Promise<Generati
   let withdrawn: number | undefined
   let dataWarnings: string[] | undefined
 
+  // Admin controls from /admin/social (social_settings); defaults = legacy behaviour.
+  const [schedule, captions, exclusion] = await Promise.all([loadSchedule(), loadCaptionSettings(), loadExcludedUnits()])
+  let excludedUnits: string[] | undefined
+
   if (campaign) {
-    const build = await campaignCandidates(campaign, now)
+    const build = await campaignCandidates(
+      campaign,
+      now,
+      { schedule, captions, excluded: exclusion.units },
+      async (listedIds, excludedIds) => {
+        withdrawn = await withdrawStaleCampaignPosts(campaign, listedIds, now, excludedIds)
+      },
+    )
     candidates.push(...build.candidates.filter((c) => want(c.kind)))
-    withdrawn = await withdrawStaleCampaignPosts(campaign, build.listedIds, now)
     dataWarnings = build.dataWarnings
+    excludedUnits = build.excludedLabels
   } else {
-    if (want('LISTING')) candidates.push(...(await listingCandidates()))
-    if (want('PHOTO_FEATURE')) candidates.push(...(await photoFeatureCandidates()))
-    candidates.push(...editorialCandidates().filter((c) => want(c.kind)))
+    if (want('LISTING')) candidates.push(...(await listingCandidates(captions, exclusion.units)))
+    if (want('PHOTO_FEATURE')) candidates.push(...(await photoFeatureCandidates(captions, exclusion.units)))
+    candidates.push(...editorialCandidates(captions).filter((c) => want(c.kind)))
   }
 
   const result: GenerationResult = {
@@ -470,7 +531,7 @@ export async function generateDrafts(kinds?: SocialPostKind[]): Promise<Generati
     skippedCompliance: [],
     skippedNoMedia: 0,
     capped: false,
-    ...(campaign ? { campaign: campaign.slug, withdrawn, dataWarnings } : {}),
+    ...(campaign ? { campaign: campaign.slug, withdrawn, dataWarnings, excludedUnits } : {}),
   }
 
   const openDrafts = await prisma.socialPost.count({ where: { status: 'DRAFT' } })

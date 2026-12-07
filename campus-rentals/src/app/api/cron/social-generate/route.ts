@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireCronSecret, errorResponse } from '@/lib/social/guard'
 import { generateDrafts } from '@/lib/social/candidates'
 import { generationEnabled } from '@/lib/social/config'
+import { recordGeneration } from '@/lib/social/controls'
 
 // Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
 // route handlers never serve stale DB reads.
@@ -29,6 +30,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const result = await generateDrafts()
+    await recordGeneration(result.queued, 'cron', 'cron')
     console.log(
       `[social-generate] considered=${result.considered} queued=${result.queued} ` +
         `duplicate=${result.skippedDuplicate} compliance=${result.skippedCompliance.length} capped=${result.capped}`
