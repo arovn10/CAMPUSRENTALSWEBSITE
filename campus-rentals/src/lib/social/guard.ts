@@ -28,7 +28,8 @@ const GITHUB_ISSUER = 'https://token.actions.githubusercontent.com'
 /** Audience the workflow requests; a token minted for anything else is refused. */
 export const CRON_OIDC_AUDIENCE = 'campusrentalsllc-social'
 const ALLOWED_REPO = 'arovn10/campusrentalswebsite'
-const ALLOWED_WORKFLOW = '.github/workflows/social-pipeline.yml'
+/** Workflows allowed to call cron endpoints with an OIDC token (same audience). */
+const ALLOWED_WORKFLOWS = ['.github/workflows/social-pipeline.yml', '.github/workflows/cache-refresh.yml']
 
 let jwksCache: { at: number; keys: Array<Record<string, string>> } | null = null
 
@@ -62,7 +63,7 @@ async function verifyGithubOidc(token: string): Promise<boolean> {
     const repo = String(claims.repository ?? '').toLowerCase()
     const ref = String(claims.ref ?? '')
     const workflowRef = String(claims.workflow_ref ?? '').toLowerCase()
-    return repo === ALLOWED_REPO && ref === 'refs/heads/main' && workflowRef.includes(ALLOWED_WORKFLOW)
+    return repo === ALLOWED_REPO && ref === 'refs/heads/main' && ALLOWED_WORKFLOWS.some((w) => workflowRef.includes(`${w}@`))
   } catch {
     return false
   }

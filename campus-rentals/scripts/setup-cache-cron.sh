@@ -28,7 +28,7 @@ module.exports = {
     env: {
       NODE_ENV: 'production',
       NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL || 'https://campusrentalsllc.com',
-      CRON_SECRET: process.env.CRON_SECRET || 'campus-rentals-cache-refresh'
+      CRON_SECRET: process.env.CRON_SECRET
     }
   }]
 };
