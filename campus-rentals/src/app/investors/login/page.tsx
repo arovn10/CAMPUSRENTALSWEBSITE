@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { safeNextPath } from '@/lib/adminSession'
 import { EyeIcon, EyeSlashIcon, EnvelopeIcon, LockClosedIcon, BuildingOffice2Icon } from '@heroicons/react/24/outline'
 
 export default function LoginPage() {
@@ -42,8 +43,9 @@ export default function LoginPage() {
         sessionStorage.setItem('currentUser', JSON.stringify(data.user))
         sessionStorage.setItem('authToken', data.token)
         
-        // Redirect to dashboard
-        router.push('/investors/dashboard')
+        // Back to where they came from (e.g. /admin/cache), else the dashboard.
+        const next = safeNextPath(new URLSearchParams(window.location.search).get('next'))
+        router.push(next ?? '/investors/dashboard')
       } else {
         setError(data.error || 'Login failed')
       }

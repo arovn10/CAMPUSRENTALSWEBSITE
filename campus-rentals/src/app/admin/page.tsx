@@ -3,14 +3,9 @@
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { ABODINGO_WEBSITE_URL } from '@/lib/apiConfig'
+import { loadAdminSession, adminAuthHeaders, adminLoginHref, displayName, type AdminSessionUser } from '@/lib/adminSession'
 
-interface User {
-  id: string
-  email: string
-  firstName: string
-  lastName: string
-  role: string
-}
+type User = AdminSessionUser
 
 export default function AdminDashboard() {
   const [user, setUser] = useState<User | null>(null)
@@ -24,35 +19,12 @@ export default function AdminDashboard() {
     fetchUser()
   }, [])
 
+  const [usersError, setUsersError] = useState<string | null>(null)
+
   const fetchUser = async () => {
-    try {
-      // Get auth token from sessionStorage
-      const token = sessionStorage.getItem('authToken') || sessionStorage.getItem('token')
-      const userStr = sessionStorage.getItem('currentUser')
-      
-      if (userStr) {
-        const userData = JSON.parse(userStr)
-        setUser(userData)
-        setLoading(false)
-        return
-      }
-      
-      // Fallback to API call with token
-      const headers: HeadersInit = { 'Content-Type': 'application/json' }
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`
-      }
-      
-      const response = await fetch('/api/auth/me', { headers })
-      if (response.ok) {
-        const data = await response.json()
-        setUser(data.user || data)
-      }
-    } catch (error) {
-      console.error('Error fetching user:', error)
-    } finally {
-      setLoading(false)
-    }
+    // The server decides (token or httpOnly cookie) — never a stale sessionStorage copy.
+    setUser(await loadAdminSession())
+    setLoading(false)
   }
 
   useEffect(() => {
@@ -61,22 +33,29 @@ export default function AdminDashboard() {
     }
   }, [loading, user])
 
-  const getToken = () => sessionStorage.getItem('authToken') || sessionStorage.getItem('token') || ''
-
   const loadUsersAndProperties = async () => {
+    setUsersError(null)
+    const headers = adminAuthHeaders()
+    // Loaded independently: a failing properties call must not blank the user list.
     try {
-      const headers: HeadersInit = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${getToken()}` }
-      const [uRes, pRes] = await Promise.all([
-        fetch('/api/admin/users', { headers }),
-        fetch('/api/investors/properties', { headers })
-      ])
-      if (uRes.ok) setUsers(await uRes.json())
+      const uRes = await fetch('/api/admin/users', { headers })
+      if (uRes.ok) {
+        const list = await uRes.json()
+        setUsers(Array.isArray(list) ? list : [])
+      } else {
+        setUsersError(`Could not load users (HTTP ${uRes.status}).`)
+      }
+    } catch {
+      setUsersError('Could not load users (network error).')
+    }
+    try {
+      const pRes = await fetch('/api/investors/properties', { headers })
       if (pRes.ok) setProperties(await pRes.json())
     } catch {}
   }
 
   const createUser = async () => {
-    const headers: HeadersInit = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${getToken()}` }
+    const headers: HeadersInit = adminAuthHeaders()
     const res = await fetch('/api/admin/users', { method: 'POST', headers, body: JSON.stringify(newUser) })
     if (res.ok) {
       setNewUser({ email: '', firstName: '', lastName: '', role: 'INVESTOR', password: '' })
@@ -87,13 +66,13 @@ export default function AdminDashboard() {
   }
 
   const deleteUser = async (id: string) => {
-    const headers: HeadersInit = { 'Authorization': `Bearer ${getToken()}` }
+    const headers: HeadersInit = adminAuthHeaders(false)
     const res = await fetch(`/api/admin/users/${id}`, { method: 'DELETE', headers })
     if (res.ok) loadUsersAndProperties()
   }
 
   const updateAccess = async (id: string, propertyIds: string[]) => {
-    const headers: HeadersInit = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${getToken()}` }
+    const headers: HeadersInit = adminAuthHeaders()
     const res = await fetch(`/api/admin/users/${id}`, { method: 'PUT', headers, body: JSON.stringify({ propertyIds }) })
     if (!res.ok) alert('Failed to update access')
   }
@@ -103,7 +82,7 @@ export default function AdminDashboard() {
       alert('Password must be at least 6 characters')
       return
     }
-    const headers: HeadersInit = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${getToken()}` }
+    const headers: HeadersInit = adminAuthHeaders()
     const res = await fetch(`/api/admin/users/${id}/change-password`, { method: 'POST', headers, body: JSON.stringify({ password: newPassword }) })
     if (res.ok) {
       alert('Password updated')
@@ -153,8 +132,27 @@ export default function AdminDashboard() {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="text-center">
-          <h1 className="text-2xl font-bold text-gray-900 mb-4">Access Denied</h1>
-          <p className="text-gray-600">You do not have permission to access this page.</p>
+          {user ? (
+            <>
+              <h1 className="text-2xl font-bold text-gray-900 mb-4">Access Denied</h1>
+              <p className="text-gray-600">
+                You are signed in as {user.email}, which is not an admin account.
+              </p>
+            </>
+          ) : (
+            <>
+              <h1 className="text-2xl font-bold text-gray-900 mb-4">Admin sign-in</h1>
+              <p className="text-gray-600 mb-6">
+                Admins sign in through the Investor Portal; an admin account then has access here.
+              </p>
+              <Link
+                href={adminLoginHref('/admin')}
+                className="inline-block rounded-lg bg-blue-600 px-5 py-2.5 font-medium text-white hover:bg-blue-700"
+              >
+                Sign in
+              </Link>
+            </>
+          )}
         </div>
       </div>
     )
@@ -165,7 +163,7 @@ export default function AdminDashboard() {
       <div className="max-w-6xl mx-auto px-4">
         <div className="mb-8">
           <h1 className="text-3xl font-bold text-gray-900">Admin Dashboard</h1>
-          <p className="text-gray-600 mt-2">Welcome back, {user.firstName} {user.lastName}</p>
+          <p className="text-gray-600 mt-2">Welcome back, {displayName(user)}</p>
         </div>
 
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -197,6 +195,13 @@ export default function AdminDashboard() {
                   </tr>
                 </thead>
                 <tbody className="divide-y">
+                  {users.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className={`py-4 text-sm ${usersError ? 'text-red-600' : 'text-gray-500'}`}>
+                        {usersError ?? 'No users found.'}
+                      </td>
+                    </tr>
+                  )}
                   {users.map(u => {
                     const accessSet = new Set((u.propertyAccess || []).map((a:any)=>a.propertyId))
                     const toggle = (pid: string) => {

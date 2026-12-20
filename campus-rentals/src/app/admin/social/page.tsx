@@ -190,7 +190,11 @@ export default function SocialReviewPage() {
         fetch('/api/social/stats', { headers: authHeaders() }),
       ])
       if (postsRes.status === 401 || postsRes.status === 403) {
-        setError('Admin or manager access required.')
+        setError(
+          postsRes.status === 401
+            ? 'You are not signed in. Sign in through the Investor Portal with an admin account.'
+            : 'Admin or manager access required.'
+        )
         setPosts([])
         return
       }
@@ -385,7 +389,16 @@ export default function SocialReviewPage() {
         {stats?.cadence.reason && stats.publishingEnabled && (
           <Banner tone="info">Publishing paused: {stats.cadence.reason}.</Banner>
         )}
-        {error && <Banner tone="error">{error}</Banner>}
+        {error && (
+          <Banner tone="error">
+            {error}
+            {error.startsWith('You are not signed in') && (
+              <a href="/investors/login?next=%2Fadmin%2Fsocial" className="ml-2 font-medium underline">
+                Sign in
+              </a>
+            )}
+          </Banner>
+        )}
 
         <SocialControlsPanel headers={authHeaders} settings={settings} onSaved={loadSettings} />
 

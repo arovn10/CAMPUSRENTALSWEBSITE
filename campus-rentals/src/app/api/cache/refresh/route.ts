@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireCronSecret } from '@/lib/social/guard';
 import { 
   isCacheValid,
   loadDataFromCache,
@@ -216,16 +217,11 @@ async function cacheImagesInBackground(photos: Record<number, Photo[]>) {
 // This endpoint is called by the scheduled job at midnight CST
 export async function POST(request: NextRequest) {
   try {
-    // Verify this is an authorized request (from cron job or admin)
-    const authHeader = request.headers.get('authorization');
-    const cronSecret = process.env.CRON_SECRET || 'campus-rentals-cache-refresh';
-    
-    if (authHeader !== `Bearer ${cronSecret}`) {
-      return NextResponse.json(
-        { error: 'Unauthorized' },
-        { status: 401 }
-      );
-    }
+    // Scheduled caller: the cache-refresh GitHub workflow (OIDC) or CRON_SECRET
+    // when one is set on the server. There is no default secret any more — the
+    // old hardcoded fallback let anyone who read the repo trigger a full refresh.
+    const unauthorized = await requireCronSecret(request);
+    if (unauthorized) return unauthorized;
 
     console.log('🔄 Starting scheduled cache refresh at midnight CST...');
     
@@ -258,15 +254,8 @@ export async function POST(request: NextRequest) {
 // Allow GET for manual refresh (with auth)
 export async function GET(request: NextRequest) {
   try {
-    const authHeader = request.headers.get('authorization');
-    const cronSecret = process.env.CRON_SECRET || 'campus-rentals-cache-refresh';
-    
-    if (authHeader !== `Bearer ${cronSecret}`) {
-      return NextResponse.json(
-        { error: 'Unauthorized' },
-        { status: 401 }
-      );
-    }
+    const unauthorized = await requireCronSecret(request);
+    if (unauthorized) return unauthorized;
 
     console.log('🔄 Manual cache refresh triggered...');
     

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { adminAuthHeaders, adminLoginHref, isAdminOrManager, loadAdminSession } from '@/lib/adminSession';
 
 interface CacheStatus {
   cacheValid: boolean;
@@ -14,14 +15,16 @@ interface CacheStatus {
 }
 
 function authHeaders(): HeadersInit {
-  const token =
-    sessionStorage.getItem('authToken') ||
-    sessionStorage.getItem('token') ||
-    localStorage.getItem('token') ||
-    '';
-  return token
-    ? { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-    : { 'Content-Type': 'application/json' };
+  return adminAuthHeaders();
+}
+
+/** "12/15/2026, 5:40:29 PM CST · 18h ago" — the timezone was missing (friction log, Dec 16 2026). */
+function formatUpdated(iso: string): string {
+  const d = new Date(iso);
+  const stamp = d.toLocaleString('en-US', { timeZone: 'America/Chicago', timeZoneName: 'short' });
+  const hours = Math.round((Date.now() - d.getTime()) / 3_600_000);
+  const age = hours < 1 ? 'under an hour ago' : hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)} days ago`;
+  return `${stamp} · ${age}`;
 }
 
 export default function CacheAdminPage() {
@@ -36,25 +39,17 @@ export default function CacheAdminPage() {
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    try {
-      const user = JSON.parse(sessionStorage.getItem('currentUser') || '{}');
-      const token =
-        sessionStorage.getItem('authToken') ||
-        sessionStorage.getItem('token') ||
-        localStorage.getItem('token');
-      if (token && (user.role === 'ADMIN' || user.role === 'MANAGER')) {
+    // Same check as /admin and /admin/social: ask the server (token or cookie).
+    loadAdminSession().then((user) => {
+      if (isAdminOrManager(user)) {
         setIsAuthenticated(true);
         setLoginError(null);
       } else {
         setIsAuthenticated(false);
-        setLoginError('Sign in as an admin from the main login, then open this page.');
+        setLoginError(user ? `${user.email} is not an admin account.` : 'Sign in with an admin account to manage the cache.');
       }
-    } catch {
-      setIsAuthenticated(false);
-      setLoginError('Sign in as an admin from the main login, then open this page.');
-    } finally {
       setAuthChecking(false);
-    }
+    });
   }, []);
 
   const fetchCacheStatus = async () => {
@@ -166,7 +161,7 @@ export default function CacheAdminPage() {
           </h1>
           <p className="text-red-400 text-sm">{loginError}</p>
           <a
-            href="/investors/login"
+            href={adminLoginHref('/admin/cache')}
             className="inline-block px-6 py-3 bg-accent-deep text-white rounded-lg hover:bg-[#336E73] transition-colors duration-300 font-medium"
           >
             Go to admin login
@@ -210,6 +205,9 @@ export default function CacheAdminPage() {
                 <div className={`text-lg font-bold ${cacheStatus.cacheValid ? 'text-green-400' : 'text-red-400'}`}>
                   {cacheStatus.cacheValid ? 'Valid' : 'Invalid'}
                 </div>
+                {!cacheStatus.cacheValid && (
+                  <div className="mt-1 text-xs text-gray-400">Older than 24h; the next scheduled refresh or Warm Up rebuilds it.</div>
+                )}
               </div>
               
               <div className="bg-gray-800/50 p-4 rounded-lg">
@@ -234,7 +232,7 @@ export default function CacheAdminPage() {
           {cacheStatus?.lastUpdated && (
             <div className="mt-4 pt-4 border-t border-gray-700">
               <span className="text-gray-400">Last Updated: </span>
-              <span className="text-accent">{new Date(cacheStatus.lastUpdated).toLocaleString()}</span>
+              <span className="text-accent">{formatUpdated(cacheStatus.lastUpdated)}</span>
             </div>
           )}
         </div>
