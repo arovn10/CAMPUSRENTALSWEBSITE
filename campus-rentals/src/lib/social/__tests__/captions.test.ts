@@ -28,6 +28,7 @@ const emptyState = (): PlanState => ({
   unitLastRent: new Map(),
   photoLastUsed: new Map(),
   coverLastUsed: new Map(),
+  questions: [],
   openings: [],
   reachByKind: {},
 })
@@ -144,4 +145,31 @@ test('appended hashtag line skips tags the caption already has, and repeats', as
   assert.equal((out.match(/#TulaneHousing/gi) ?? []).length, 1)
   assert.equal((out.match(/#OffCampusHousing/gi) ?? []).length, 1)
   assert.ok(out.endsWith('#NOLA #NewOrleans'))
+})
+
+test('closing question rotates across planned posts and every rotation question passes compliance', async () => {
+  const { DEFAULT_QUESTIONS } = await import('../captions')
+  const state = emptyState()
+  const seen: string[] = []
+  for (let i = 0; i < DEFAULT_QUESTIONS.length; i++) {
+    const at = new Date(AT.getTime() + i * 2 * 86_400_000)
+    const c = plannedUnitCaption(UNIT, at, state, 1)
+    assert.ok(validateCaption(c).ok, c)
+    const q = DEFAULT_QUESTIONS.find((x) => c.includes(x))
+    assert.ok(q, 'a rotation question is present')
+    assert.equal(c.split('\n').filter((l) => DEFAULT_QUESTIONS.includes(l.trim())).length, 1, 'exactly one question')
+    seen.push(q!)
+    recordPlanned(state, at, [], c)
+  }
+  assert.equal(new Set(seen).size, DEFAULT_QUESTIONS.length, 'no question repeats until all are used')
+})
+
+test('unit openings after the first lead with a hook, not the street address', () => {
+  const state = emptyState()
+  for (let i = 0; i < 4; i++) {
+    const at = new Date(AT.getTime() + i * 2 * 86_400_000)
+    const c = plannedUnitCaption(UNIT, at, state, 1)
+    assert.ok(!c.startsWith('2422 Joseph'), c.split('\n')[0])
+    recordPlanned(state, at, [], c)
+  }
 })

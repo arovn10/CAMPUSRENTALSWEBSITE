@@ -17,7 +17,7 @@ import { getSetting, setSetting } from './settings'
 import { parseSchedule, SCHEDULE_SETTING, type PublishSchedule } from './campaign'
 import {
   DEFAULT_CTA,
-  DEFAULT_QUESTION,
+  DEFAULT_QUESTIONS,
   TEMPLATE_DEFS,
   type CaptionSettings,
   type TemplateKey,
@@ -61,7 +61,7 @@ export async function loadCaptionSettings(): Promise<CaptionSettings> {
   ])
   return {
     templates: sanitizeTemplates(parseJson(templates)),
-    question: question ?? DEFAULT_QUESTION,
+    question: question ?? DEFAULT_QUESTIONS.join('\n'),
     cta: cta ?? DEFAULT_CTA,
   }
 }

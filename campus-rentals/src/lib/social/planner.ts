@@ -26,6 +26,7 @@ import {
   dmKeyword,
   lineupLines,
   perBedroom,
+  questionList,
   renderCaptionFromTemplate,
   specLine,
   type CaptionSettings,
@@ -44,6 +45,8 @@ export interface PlanState {
   coverLastUsed: Map<string, number>
   /** Opening lines already used, most recent last. */
   openings: string[]
+  /** Question lines (ending in "?") already used, most recent last — for rotation. */
+  questions: string[]
   /** Average reach by post kind, from captured insights. */
   reachByKind: Record<string, { posts: number; avgReach: number }>
 }
@@ -74,6 +77,7 @@ export async function loadPlanState(): Promise<PlanState> {
     photoLastUsed: new Map(),
     coverLastUsed: new Map(),
     openings: [],
+    questions: [],
     reachByKind: {},
   }
 
@@ -89,6 +93,7 @@ export async function loadPlanState(): Promise<PlanState> {
     })
     const opening = p.caption.split('\n')[0]?.trim()
     if (opening) state.openings.push(opening)
+    state.questions.push(...questionLines(p.caption))
 
     // Unit and feature posts carry one property id; lineups carry several.
     const ids = (p.sourceRef ?? '').split(',').map(Number).filter(Number.isFinite)
@@ -128,6 +133,7 @@ export function recordPlanned(
   })
   const opening = caption.split('\n')[0]?.trim()
   if (opening) state.openings.push(opening)
+  state.questions.push(...questionLines(caption))
   if (led) {
     state.unitLastLed.set(led.propertyId, t)
     state.unitLastLedByRole.get(led.role)?.set(led.propertyId, t)
@@ -211,6 +217,23 @@ export function pickOpening(variants: string[], state: PlanState, lookback = 15)
   return variants.reduce((best, v) => (lastIdx(v) < lastIdx(best) ? v : best), variants[0])
 }
 
+function questionLines(caption: string): string[] {
+  return caption
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.endsWith('?'))
+}
+
+/**
+ * Settings with one question chosen for this post: the least recently used
+ * line of the `caption_question` rotation (Alec, 2026-12-20).
+ */
+export function withRotatedQuestion(settings: CaptionSettings, state: PlanState): CaptionSettings {
+  const list = questionList(settings.question)
+  if (list.length <= 1) return settings
+  return { ...settings, question: pickOpening(list, { ...state, openings: state.questions }) }
+}
+
 export function money(n: number): string {
   return `$${Math.round(n).toLocaleString('en-US')}`
 }
@@ -268,8 +291,11 @@ export function plannedUnitCaption(
   const months = monthsUntil(at, p.moveIn)
   const opening = pickOpening(
     [
+      // Hook first, address second (Alec, 2026-12-20): the address is the
+      // answer, not the headline.
       `Now pre-leasing for ${p.moveInLabel}: ${p.address}.`,
-      `${p.address} is open for ${p.moveInLabel}.`,
+      ...(p.bedrooms > 0 ? [`${p.bedrooms} bedrooms, one lease, ${p.moveInLabel} move-in: ${p.address}.`] : []),
+      `Next year’s housing, sorted early: ${p.address} is available ${p.moveInLabel}.`,
       `For the 2027–28 lease year: ${p.address}, available ${p.moveInLabel}.`,
       ...(months >= 2 ? [`About ${months} months until move-in, and ${p.address} is still available.`] : []),
     ],
@@ -296,7 +322,7 @@ export function plannedUnitCaption(
       seasonal: seasonalLine(at),
       keyword: dmKeyword(p.address),
     },
-    settings,
+    withRotatedQuestion(settings, state),
   )
 }
 
@@ -307,7 +333,11 @@ export function plannedFeatureCaption(
   settings: CaptionSettings = DEFAULT_CAPTION_SETTINGS,
 ): string {
   const opening = pickOpening(
-    [`A closer look at ${p.address}.`, `Inside ${p.address}.`, `What stands out at ${p.address}.`],
+    [
+      `Here is what stands out at ${p.address}:`,
+      `Worth a closer look for ${p.moveInLabel}: ${p.address}.`,
+      `One detail we would point out on a tour of ${p.address}:`,
+    ],
     state,
   )
   return renderCaptionFromTemplate(
@@ -320,7 +350,7 @@ export function plannedFeatureCaption(
       seasonal: seasonalLine(at),
       keyword: dmKeyword(p.address),
     },
-    settings,
+    withRotatedQuestion(settings, state),
   )
 }
 
@@ -350,7 +380,7 @@ export function plannedLineupCaption(
       seasonal: seasonalLine(at),
       keyword: LINEUP_KEYWORD,
     },
-    settings,
+    withRotatedQuestion(settings, state),
   )
 }
 

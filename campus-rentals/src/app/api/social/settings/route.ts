@@ -13,7 +13,8 @@ import {
 } from '@/lib/social/campaign'
 import {
   DEFAULT_CTA,
-  DEFAULT_QUESTION,
+  DEFAULT_QUESTIONS,
+  questionList,
   LINEUP_KEYWORD,
   TEMPLATE_DEFS,
   TEMPLATE_KEYS,
@@ -24,6 +25,7 @@ import {
   type TemplateKey,
 } from '@/lib/social/captions'
 import { EXCLUDED_UNITS_SETTING, parseExcludedUnits } from '@/lib/social/eligibility'
+import { AUTO_APPROVE_SETTING, autoApproveEnabled } from '@/lib/social/autoApprove'
 import {
   CTA_SETTING,
   QUESTION_SETTING,
@@ -107,7 +109,8 @@ export async function GET(request: NextRequest) {
       })),
       question: captions.question,
       cta: captions.cta,
-      defaults: { question: DEFAULT_QUESTION, cta: DEFAULT_CTA, lineupKeyword: LINEUP_KEYWORD },
+      defaults: { question: DEFAULT_QUESTIONS.join('\n'), cta: DEFAULT_CTA, lineupKeyword: LINEUP_KEYWORD },
+      autoApprove: await autoApproveEnabled(),
       excludedUnits: exclusion.units,
       excludedUnitsDefault: exclusion.isDefault,
       campaignUnits: (campaign ?? JUNE_2027_PRELEASING).units.map((u) => ({ propertyId: u.propertyId, label: u.label })),
@@ -129,7 +132,8 @@ export async function GET(request: NextRequest) {
  * Body (every field optional; all present fields are validated before any is written):
  *   schedule       { days: number[0–6], time: "HH:MM", timezone?: "America/Chicago" } | null (null = back to default)
  *   templates      { [templateKey]: string }  ('' = back to the built-in text)
- *   question       string ('' = no question line)
+ *   question       string, one question per line, rotated across posts ('' = no question line)
+ *   autoApprove    boolean — compliant drafts approve themselves 24h before their slot
  *   cta            string, may use {keyword} ('' = no CTA)
  *   excludedUnits  [{ propertyId?, address?, reason? }]
  *
@@ -164,13 +168,15 @@ export async function POST(request: NextRequest) {
     const next: CaptionSettings = { ...current, templates: { ...current.templates } }
 
     if ('question' in body) {
-      if (typeof body.question !== 'string' || body.question.length > 300) {
-        errors.push('question: must be text, at most 300 characters')
+      if (typeof body.question !== 'string' || body.question.length > 1000 || questionList(body.question).some((q) => q.length > 300)) {
+        errors.push('question: must be text, at most 300 characters per question')
       } else if (templateTokens(body.question).length > 0) {
         errors.push('question: placeholders are not supported in the question')
       } else {
-        const q = body.question.trim()
-        errors.push(...screen(`${q} — sample caption body long enough to screen.`).map((m) => `question: ${m}`))
+        const q = questionList(body.question).join('\n')
+        for (const line of questionList(q)) {
+          errors.push(...screen(`${line} — sample caption body long enough to screen.`).map((m) => `question: ${m}`))
+        }
         next.question = q
         writes.push(() => setSetting(QUESTION_SETTING, q, by))
       }
@@ -219,6 +225,11 @@ export async function POST(request: NextRequest) {
         const sample = renderCaptionFromTemplate(key, SAMPLE, next)
         errors.push(...screen(sample).map((m) => `${key}: ${m}`))
       }
+    }
+
+    if ('autoApprove' in body) {
+      if (typeof body.autoApprove !== 'boolean') errors.push('autoApprove: must be true or false')
+      else writes.push(() => setSetting(AUTO_APPROVE_SETTING, body.autoApprove ? 'on' : 'off', by))
     }
 
     if ('excludedUnits' in body) {

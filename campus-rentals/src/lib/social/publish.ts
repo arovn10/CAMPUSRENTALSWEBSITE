@@ -17,7 +17,8 @@
 import { prisma } from '@/lib/prisma'
 import type { SocialPost } from '@prisma/client'
 import { validateCaption, renderCaption } from './compliance'
-import { SLOT_STALE_HOURS } from './campaign'
+import { SLOT_STALE_HOURS, isHolidaySlot } from './campaign'
+import { runAutoApprove, type AutoApproveResult } from './autoApprove'
 import { publishableImageUrl } from './media'
 
 /**
@@ -54,6 +55,9 @@ export interface PublishOutcome {
 export interface PublishRunResult {
   attempted: number
   published: number
+  autoApproved?: AutoApproveResult
+  /** Queued posts withdrawn because their slot falls on a holiday. */
+  holidayWithdrawn?: number
   blocked?: string
   outcomes: PublishOutcome[]
 }
@@ -222,6 +226,15 @@ async function publishOne(post: SocialPost): Promise<PublishOutcome> {
 export async function runPublishCycle(): Promise<PublishRunResult> {
   const result: PublishRunResult = { attempted: 0, published: 0, outcomes: [] }
 
+  // Queue upkeep runs even when publishing is off or the token is broken, so
+  // the queue is right the moment it is fixed.
+  result.holidayWithdrawn = await withdrawHolidayPosts()
+  try {
+    result.autoApproved = await runAutoApprove()
+  } catch (e) {
+    console.error('[social] auto-approve failed:', e)
+  }
+
   if (!(await publishingEnabled())) {
     result.blocked = 'Publishing is switched off (toggle at /admin/social, or SOCIAL_PUBLISHING_ENABLED)'
     return result
@@ -306,4 +319,22 @@ export async function runPublishCycle(): Promise<PublishRunResult> {
   }
 
   return result
+}
+
+/** Withdraw queued posts slotted on a holiday (see isHolidaySlot). */
+async function withdrawHolidayPosts(now = new Date()): Promise<number> {
+  const open = await prisma.socialPost.findMany({
+    where: { status: { in: ['DRAFT', 'APPROVED'] }, scheduledFor: { gt: now } },
+    select: { id: true, scheduledFor: true },
+  })
+  let n = 0
+  for (const p of open) {
+    if (!p.scheduledFor || !isHolidaySlot(p.scheduledFor)) continue
+    const res = await prisma.socialPost.updateMany({
+      where: { id: p.id, status: { in: ['DRAFT', 'APPROVED'] } },
+      data: { status: 'REJECTED', rejectionReason: 'Withdrawn automatically: holiday slot (no posts Dec 24–25 or Dec 31–Jan 1).' },
+    })
+    n += res.count
+  }
+  return n
 }
