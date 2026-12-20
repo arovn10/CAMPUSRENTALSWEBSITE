@@ -41,9 +41,18 @@ export async function GET(request: NextRequest) {
       where.status = statusParam as SocialPostStatus
     }
 
+    // Queue tabs read in slot order (next post first); history tabs newest first.
+    // Ordering by createdAt put January slots above December ones (friction log, Dec 18 2026).
+    const st = where.status as SocialPostStatus | undefined
+    const orderBy: Prisma.SocialPostOrderByWithRelationInput[] =
+      st === 'DRAFT' || st === 'APPROVED'
+        ? [{ scheduledFor: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }]
+        : st === 'PUBLISHED'
+          ? [{ publishedAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }]
+          : [{ updatedAt: 'desc' }]
     const posts = await prisma.socialPost.findMany({
       where,
-      orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+      orderBy,
       take: limit,
       include: {
         reviewer: { select: { firstName: true, lastName: true, email: true } },

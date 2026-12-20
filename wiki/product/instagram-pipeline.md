@@ -173,3 +173,20 @@ Things a future session must know:
   slot. A custom schedule off Mon/Wed/Fri mornings therefore publishes at the next run.
 - Tests: `npm run test:social` (node:test via tsx, `src/lib/social/__tests__/`).
   Live read-only eligibility dry run: `npx tsx scripts/social-eligibility-dryrun.ts`.
+
+## Queue friction fixes (2026-12-20, branch `claude/social-queue-friction`)
+
+- **Publish timing:** the publish job now runs hourly 12:05–23:05 UTC and sends an approved post once its slot time
+  arrives (15-min early tolerance, was 12h). The unsaved default schedule is a DST-aware 8:00 AM CT (was a fixed
+  14:00 UTC = 9:00 AM in daylight time). An APPROVED post more than 48h past its slot is moved to FAILED with a
+  "Missed its slot" reason, and approving a draft whose slot is that stale is refused (422) — re-date it first.
+- **Run log:** each cron job writes `last_run_<publish|insights|generate>` (`{at, ok, summary}`) to `social_settings`
+  (`src/lib/social/runlog.ts`); `/admin/social` shows all three.
+- **Token health:** `/api/social/stats` returns `connectionProblem` when the newest FAILED post (with nothing published
+  since) or the last insights run carries Meta's OAuth 190 family. "Token does not expire" only means no end date —
+  a password change (190/460, 2026-12-09/11) still kills it. Only an admin reconnect fixes it.
+- **Hashtags:** `renderCaption` drops tags the caption body already contains (case-insensitive) and repeats
+  (`appendedHashtags`). Hashtags are editable in the Edit caption / slot form.
+- **Lineup count:** "N of M homes" uses campaign units minus admin-excluded ones (was "4 of 5" with 2424 excluded).
+- **"Already posted"** rejects a DRAFT/APPROVED post with that reason, so content posted by hand can't be approved and sent twice.
+- Lists: Draft/Approved in slot order, Published newest first; slot dates show the year; Failed/Rejected counts shown.

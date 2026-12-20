@@ -8,7 +8,7 @@ import { upcomingSlots, rolesForDays, parseSchedule, zonedTimeToUtc, describeSch
 
 const NOW = new Date('2026-12-07T15:00:00Z') // Mon Dec 7, 2026, 9:00 AM CST
 
-test('no saved schedule = legacy Mon/Wed/Fri 14:00 UTC, roles unit/feature/lineup', () => {
+test('no saved schedule = Mon/Wed/Fri 8:00 AM CT (14:00 UTC in winter), roles unit/feature/lineup', () => {
   // Mon the 7th at 14:00 UTC is inside the 12h review lead, so Wednesday is first.
   assert.deepEqual(
     upcomingSlots(NOW, 6).map((s) => [s.at.toISOString(), s.role]),
@@ -78,4 +78,11 @@ test('parseSchedule rejects bad input', () => {
   assert.equal(parseSchedule('Mon'), null)
   assert.deepEqual(parseSchedule({ days: [5, 1, 1], time: '07:15' }), { days: [1, 5], time: '07:15', timezone: 'America/Chicago' })
   assert.equal(describeSchedule(DEFAULT_SCHEDULE), 'Mon/Wed/Fri at 8:00 AM CT')
+})
+
+test('no saved schedule stays 8:00 AM CT in daylight time (13:00 UTC), not 9:00', () => {
+  const july = new Date('2027-07-04T12:00:00Z') // a Sunday
+  const [first] = upcomingSlots(july, 1, null)
+  assert.equal(first.at.toISOString(), '2027-07-05T13:00:00.000Z')
+  assert.equal(first.role, 'unit')
 })

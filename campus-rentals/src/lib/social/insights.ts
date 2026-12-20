@@ -23,6 +23,8 @@ export interface TrackingResult {
   followers?: number
   accountRecorded: boolean
   skipped?: string
+  /** Why the follower read failed, when it did (shown on /admin/social). */
+  accountError?: string
 }
 
 /** "2026-09-21T14" — the idempotency key for one hourly account snapshot. */
@@ -64,6 +66,7 @@ export async function runTrackingCycle(): Promise<TrackingResult> {
     result.accountRecorded = true
   } catch (e) {
     console.error('[social] account snapshot failed:', e)
+    result.accountError = e instanceof Error ? e.message.slice(0, 300) : 'unknown error'
     result.errors += 1
   }
 
@@ -119,7 +122,12 @@ export interface PipelineStats {
   approved: number
   published: number
   failed: number
+  rejected: number
   followers: number | null
+  /** When the follower count shown was read — a stale reading means the insights job is failing. */
+  followersAsOf: string | null
+  /** First follower reading, so a young series can show change-since instead of "no history yet". */
+  followersFirst: { at: string; followers: number } | null
   followersChange30d: number | null
   hoursSinceLastPublish: number | null
   /** Per-media reach, deduped by taking the max snapshot — never the sum. */
@@ -128,17 +136,19 @@ export interface PipelineStats {
 
 /** Dashboard figures for the admin review page and the health endpoint. */
 export async function pipelineStats(): Promise<PipelineStats> {
-  const [drafts, approved, published, failed, lastPublished, latestSnap] = await Promise.all([
+  const [drafts, approved, published, failed, rejected, lastPublished, latestSnap, firstSnap] = await Promise.all([
     prisma.socialPost.count({ where: { status: 'DRAFT' } }),
     prisma.socialPost.count({ where: { status: 'APPROVED' } }),
     prisma.socialPost.count({ where: { status: 'PUBLISHED' } }),
     prisma.socialPost.count({ where: { status: 'FAILED' } }),
+    prisma.socialPost.count({ where: { status: 'REJECTED' } }),
     prisma.socialPost.findFirst({
       where: { status: 'PUBLISHED' },
       orderBy: { publishedAt: 'desc' },
       select: { publishedAt: true },
     }),
     prisma.socialAccountSnapshot.findFirst({ orderBy: { capturedAt: 'desc' } }),
+    prisma.socialAccountSnapshot.findFirst({ orderBy: { capturedAt: 'asc' } }),
   ])
 
   const thirtyDaysAgo = new Date(Date.now() - 30 * 86_400_000)
@@ -162,7 +172,10 @@ export async function pipelineStats(): Promise<PipelineStats> {
     approved,
     published,
     failed,
+    rejected,
     followers: latestSnap?.followers ?? null,
+    followersAsOf: latestSnap?.capturedAt.toISOString() ?? null,
+    followersFirst: firstSnap ? { at: firstSnap.capturedAt.toISOString(), followers: firstSnap.followers } : null,
     followersChange30d:
       latestSnap && oldSnap ? latestSnap.followers - oldSnap.followers : null,
     hoursSinceLastPublish: lastPublished?.publishedAt

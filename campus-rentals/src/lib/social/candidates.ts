@@ -360,7 +360,10 @@ async function campaignCandidates(
       if (covers.length < 2) continue
       const caption = plannedLineupCaption(
         lineup.map((a) => ({ address: a.unit.label, bedrooms: a.p.bedrooms, bathrooms: a.p.bathrooms, price: a.p.price })),
-        c.units.length,
+        // Homes in the campaign that are not admin-excluded: an excluded
+        // (leased) unit is not a home "still open", so "4 of 5" was wrong
+        // when 2424 Joseph was excluded (friction log, Dec 14 2026).
+        c.units.length - excludedIds.size,
         c.moveInLabel,
         slot.at,
         state,

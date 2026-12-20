@@ -174,9 +174,10 @@ export default function SocialControlsPanel({
             <span className="text-gray-500">America/Chicago (CT)</span>
           </div>
           <p className="text-xs text-amber-700">
-            Note: the publish job itself runs Mon/Wed/Fri at 14:30 UTC (8:30 AM CST / 9:30 AM CDT) and sends a post on its slot day
-            or up to 48h after. Slots on other days or later times go out at the next publish run until that job&apos;s timing is
-            changed. Drafts already queued keep their slots — re-date or reject them if they no longer fit.
+            The publish job checks every hour from 7 AM to 6 PM CT (6 AM–5 PM in winter) and sends an approved post once its
+            slot time arrives, so a slot inside those hours goes out within the hour. A post that misses its slot by more
+            than 48h is skipped and marked as a missed slot. Drafts already queued keep their slots — re-date or reject them
+            if they no longer fit.
           </p>
           <button
             disabled={busy || days.length === 0}
@@ -195,6 +196,9 @@ export default function SocialControlsPanel({
             is left out. Unknown placeholders are rejected. Every generated caption still has to pass the fair-housing /
             compliance check, and campaign templates must start with <code>{'{opening}'}</code> so openings never repeat.
           </p>
+          <button onClick={saveTemplates} disabled={busy} className="rounded-lg bg-gray-900 px-3 py-1.5 text-white disabled:opacity-40">
+            Save templates
+          </button>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
               <span className="font-medium text-gray-800">Question line</span>
