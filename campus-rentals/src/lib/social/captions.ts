@@ -235,6 +235,28 @@ export const TEMPLATE_KEYS = Object.keys(TEMPLATE_DEFS) as TemplateKey[]
 
 /** A room-choice question: about the property, never about who should live there. */
 export const DEFAULT_QUESTION = 'Which bedroom would you pick first?'
+
+/**
+ * Closing questions the campaign planner rotates through, least recently used
+ * first (Alec, 2026-12-20: every draft asked the same question). Each is about
+ * the home or the search, never about who should live there (compliance.ts).
+ * The `caption_question` setting holds one question per line; each post uses one.
+ */
+export const DEFAULT_QUESTIONS = [
+  DEFAULT_QUESTION,
+  'Porch, kitchen or backyard: which one would you use most?',
+  'What is the first thing you check on a tour?',
+  'Walk or bike to class from here?',
+  'When do you start looking for next year’s lease?',
+]
+
+/** The question lines in a `caption_question` value ('' = none). */
+export function questionList(question: string): string[] {
+  return question
+    .split('\n')
+    .map((q) => q.trim())
+    .filter(Boolean)
+}
 /** {keyword} is the unit's DM keyword. */
 export const DEFAULT_CTA = "DM '{keyword}' and we'll send the tour link."
 /** Keyword for lineup posts, which cover several homes at once. */
@@ -248,7 +270,7 @@ export interface CaptionSettings {
   cta: string
 }
 
-export const DEFAULT_CAPTION_SETTINGS: CaptionSettings = { templates: {}, question: DEFAULT_QUESTION, cta: DEFAULT_CTA }
+export const DEFAULT_CAPTION_SETTINGS: CaptionSettings = { templates: {}, question: DEFAULT_QUESTIONS.join('\n'), cta: DEFAULT_CTA }
 
 /**
  * DM keyword for a unit. Rule: the house number from the street address
@@ -332,7 +354,9 @@ export function renderCaptionFromTemplate(
   if (!def.listingType) return renderTemplate(template, values)
 
   const keyword = values.keyword ?? ''
-  const question = settings.question.trim()
+  // Several questions = a rotation list; callers that rotate (planner.ts) pass
+  // the chosen one. Anyone else gets the first.
+  const question = questionList(settings.question)[0] ?? ''
   const cta = settings.cta.trim() ? renderTemplate(settings.cta.trim(), { keyword }) : ''
   const used = templateTokens(template)
   let body = renderTemplate(template, { ...values, question, cta })

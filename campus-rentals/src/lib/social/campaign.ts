@@ -253,11 +253,29 @@ export function upcomingSlots(now = new Date(), count = draftHorizonSlots(), sch
     const cal = new Date(Date.UTC(y, m - 1, d0 + i))
     const role = roles[cal.getUTCDay()]
     if (!role) continue
+    if (isHolidayDate(cal.getUTCMonth() + 1, cal.getUTCDate())) continue
     const at = zonedTimeToUtc(cal.getUTCFullYear(), cal.getUTCMonth() + 1, cal.getUTCDate(), hh, mm, schedule.timezone)
     if (at.getTime() < earliest) continue
     out.push({ role, at, day: cal.toISOString().slice(0, 10), week: isoWeek(cal) })
   }
   return out
+}
+
+/**
+ * No posts on Christmas Eve/Day or New Year's Eve/Day (Alec, 2026-12-20):
+ * nobody is apartment-hunting, and a holiday post spends one of the week's
+ * slots. Checked against the Central-time calendar date.
+ */
+const HOLIDAYS_MD = new Set(['12-24', '12-25', '12-31', '01-01'])
+
+export function isHolidayDate(month: number, day: number): boolean {
+  return HOLIDAYS_MD.has(`${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`)
+}
+
+/** True when the instant falls on a holiday in Central time. */
+export function isHolidaySlot(at: Date): boolean {
+  const [, m, d] = zonedDate(at, SCHEDULE_TIMEZONE)
+  return isHolidayDate(m, d)
 }
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']

@@ -25,6 +25,8 @@ export interface SocialSettingsResponse {
   question: string
   cta: string
   defaults: { question: string; cta: string; lineupKeyword: string }
+  /** Compliant drafts approve themselves 24h before their slot. */
+  autoApprove: boolean
   excludedUnits: Array<{ propertyId?: number; address?: string; reason?: string }>
   excludedUnitsDefault: boolean
   campaignUnits: Array<{ propertyId: number; label: string }>
@@ -173,6 +175,28 @@ export default function SocialControlsPanel({
             <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="rounded border border-gray-300 px-2 py-1" />
             <span className="text-gray-500">America/Chicago (CT)</span>
           </div>
+          <p className="text-xs text-gray-500">No slots are drafted on Dec 24–25 or Dec 31–Jan 1.</p>
+          <label className="flex items-start gap-2 rounded-lg bg-gray-50 p-3">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={settings.autoApprove}
+              disabled={busy}
+              onChange={(e) =>
+                save(
+                  { autoApprove: e.target.checked },
+                  e.target.checked ? 'Auto-approval on.' : 'Auto-approval off — drafts wait for a manual Approve.',
+                )
+              }
+            />
+            <span>
+              <span className="font-medium text-gray-800">Auto-approve 24h before the slot</span>
+              <span className="block text-xs text-gray-500">
+                A draft nobody has rejected approves itself 24 hours before its slot if it passes the fair-housing check and
+                has photos. Reject or edit it before then to stop it.
+              </span>
+            </span>
+          </label>
           <p className="text-xs text-amber-700">
             The publish job checks every hour from 7 AM to 6 PM CT (6 AM–5 PM in winter) and sends an approved post once its
             slot time arrives, so a slot inside those hours goes out within the hour. A post that misses its slot by more
@@ -201,14 +225,17 @@ export default function SocialControlsPanel({
           </button>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
-              <span className="font-medium text-gray-800">Question line</span>
-              <input
+              <span className="font-medium text-gray-800">Closing questions</span>
+              <textarea
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
+                rows={5}
                 className="mt-1 w-full rounded border border-gray-300 px-2 py-1"
                 placeholder={settings.defaults.question}
               />
-              <span className="text-xs text-gray-500">Added to listing posts. Blank = no question.</span>
+              <span className="text-xs text-gray-500">
+                One per line. Each listing post uses one, least recently used first. Blank = no question.
+              </span>
             </label>
             <label className="block">
               <span className="font-medium text-gray-800">DM call to action</span>

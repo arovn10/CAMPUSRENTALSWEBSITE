@@ -190,3 +190,16 @@ Things a future session must know:
 - **Lineup count:** "N of M homes" uses campaign units minus admin-excluded ones (was "4 of 5" with 2424 excluded).
 - **"Already posted"** rejects a DRAFT/APPROVED post with that reason, so content posted by hand can't be approved and sent twice.
 - Lists: Draft/Approved in slot order, Published newest first; slot dates show the year; Failed/Rejected counts shown.
+
+## Auto-approval, holidays, rotating questions (Alec, 2026-12-20)
+
+- **Auto-approve (default ON):** a DRAFT nobody rejected becomes APPROVED 24h before its slot if it passes
+  `validateCaption` and has media (`src/lib/social/autoApprove.ts`, run at the top of every hourly publish run).
+  `reviewedBy` stays null on these, which is how the screen labels them "Auto-approved". Switch:
+  `social_settings.auto_approve = 'off'` (checkbox under Schedule). This supersedes "every post is a draft until a
+  human approves it": the human check is now a veto window, and compliance is still re-checked at publish.
+- **Holidays:** no slots on Dec 24–25 or Dec 31–Jan 1 (Central date, `isHolidaySlot`); queued posts on those days are
+  withdrawn (REJECTED with a reason) by the publish run.
+- **Questions:** `caption_question` is one question per line; the planner uses the least recently used one per post
+  (`withRotatedQuestion`). Default list: `DEFAULT_QUESTIONS` in `captions.ts`.
+- **Openings:** unit/feature openings lead with a hook; the address follows.

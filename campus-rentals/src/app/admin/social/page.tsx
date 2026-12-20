@@ -44,6 +44,8 @@ interface SocialPostRow {
   igPermalink: string | null
   failureReason: string | null
   rejectionReason: string | null
+  reviewedAt: string | null
+  reviewer: { firstName: string | null; lastName: string | null; email: string } | null
   createdAt: string
   updatedAt: string
   compliance: { ok: boolean; violations: ComplianceViolation[] }
@@ -321,8 +323,10 @@ export default function SocialReviewPage() {
         <header className="mb-8">
           <h1 className="text-3xl font-bold text-gray-900">Instagram review queue</h1>
           <p className="mt-2 text-sm text-gray-600">
-            @campusrentalsllc. Nothing publishes without approval here, and an approved post still
-            waits for the next publish cycle.
+            @campusrentalsllc.{' '}
+            {settings?.autoApprove
+              ? 'Drafts approve themselves 24h before their slot unless someone rejects them (switch under Schedule); an approved post goes out at its slot.'
+              : 'Nothing publishes without approval here, and an approved post goes out at its slot.'}
           </p>
         </header>
 
@@ -471,6 +475,18 @@ export default function SocialReviewPage() {
                         {hoursAgo(post.scheduledFor) > SLOT_STALE_HOURS
                           ? 'Slot missed — set a new slot to use it'
                           : `Slot passed — goes out at the next run only if approved within ${SLOT_STALE_HOURS}h`}
+                      </span>
+                    )}
+                  {post.status === 'APPROVED' && post.reviewedAt && !post.reviewer && (
+                    <span className="rounded bg-green-50 px-2 py-1 font-medium text-green-700">Auto-approved</span>
+                  )}
+                  {post.status === 'DRAFT' &&
+                    settings?.autoApprove &&
+                    post.scheduledFor &&
+                    hoursAgo(post.scheduledFor) < 0 && (
+                      <span className="rounded bg-gray-100 px-2 py-1 text-gray-600">
+                        Auto-approves {formatCentral(new Date(new Date(post.scheduledFor).getTime() - 24 * 3_600_000).toISOString())} CT
+                        unless rejected
                       </span>
                     )}
                   {post.status === 'PUBLISHED' && (

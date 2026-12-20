@@ -35,16 +35,22 @@ export async function POST(request: NextRequest) {
         (token.refreshed ? ' token=refreshed' : '')
     )
     const failed = result.outcomes.find((o) => !o.ok)
+    const upkeep = [
+      result.autoApproved?.approved ? `Auto-approved ${result.autoApproved.approved}.` : '',
+      result.autoApproved?.held.length ? `${result.autoApproved.held.length} draft(s) held back from auto-approval (${result.autoApproved.held.map((h) => h.reason).join('; ')}).` : '',
+      result.holidayWithdrawn ? `Withdrew ${result.holidayWithdrawn} holiday-slot post(s).` : '',
+    ].filter(Boolean).join(' ')
     await recordRun(
       'publish',
       !failed,
-      result.published > 0
+      (upkeep ? `${upkeep} ` : '') +
+      (result.published > 0
         ? `Published ${result.published} post.`
         : failed
           ? `Publish failed: ${failed.reason ?? 'unknown error'}`
           : result.blocked
             ? `Nothing sent: ${result.blocked}.`
-            : 'Nothing due (no approved post for a current slot).',
+            : 'Nothing due (no approved post for a current slot).'),
     )
     return NextResponse.json({ ...result, tokenDaysToExpiry: token.daysToExpiry })
   } catch (error) {

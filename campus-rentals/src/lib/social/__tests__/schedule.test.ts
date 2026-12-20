@@ -86,3 +86,17 @@ test('no saved schedule stays 8:00 AM CT in daylight time (13:00 UTC), not 9:00'
   assert.equal(first.at.toISOString(), '2027-07-05T13:00:00.000Z')
   assert.equal(first.role, 'unit')
 })
+
+test('no slots on Dec 24-25 or Dec 31-Jan 1 (Central time)', async () => {
+  const { isHolidaySlot } = await import('../campaign')
+  const everyDay = { days: [0, 1, 2, 3, 4, 5, 6], time: '08:00', timezone: 'America/Chicago' }
+  const slots = upcomingSlots(new Date('2026-12-20T12:00:00Z'), 20, everyDay)
+  const days = slots.map((s) => s.day)
+  for (const d of ['2026-12-24', '2026-12-25', '2026-12-31', '2027-01-01']) assert.ok(!days.includes(d), d)
+  assert.ok(days.includes('2026-12-26') && days.includes('2027-01-02'))
+  // Dec 25 slot from the default schedule (Fri) is skipped too.
+  assert.ok(!upcomingSlots(new Date('2026-12-21T12:00:00Z'), 6, null).some((s) => s.day === '2026-12-25'))
+  // 8 PM CT on Dec 31 is still Dec 31 in Central time though Jan 1 in UTC.
+  assert.ok(isHolidaySlot(new Date('2027-01-01T02:00:00Z')))
+  assert.ok(!isHolidaySlot(new Date('2027-01-02T14:00:00Z')))
+})
