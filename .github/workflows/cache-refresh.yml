@@ -1,0 +1,44 @@
+name: Listing cache refresh
+
+# Rebuilds the listings cache (/admin/cache) from the Abodingo feed twice a
+# day. The cache is "Invalid" once it is older than 24h, and the PM2 cron on
+# Lightsail was not reliably firing (31h stale on 2026-12-11), so the schedule
+# lives here, next to the other jobs, where a missed run shows up as a red run.
+#
+# Auth: GitHub OIDC (audience "campusrentalsllc-social"), verified server-side
+# against this repo's main branch and this workflow file. CRON_SECRET is used
+# instead when set as an Actions secret.
+
+on:
+  schedule:
+    - cron: '10 5,17 * * *' # 05:10 + 17:10 UTC (~11pm / 11am CT)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refresh the listing cache
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          BASE_URL: ${{ vars.APP_BASE_URL || 'https://campusrentalsllc.com' }}
+        run: |
+          if [ -n "$CRON_SECRET" ]; then
+            TOKEN="$CRON_SECRET"
+          else
+            TOKEN=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=campusrentalsllc-social" | jq -r .value)
+            if [ -z "$TOKEN" ] || [ "$TOKEN" = "null" ]; then
+              echo "::error::Could not mint a GitHub OIDC token"; exit 1
+            fi
+            echo "::add-mask::$TOKEN"
+          fi
+          code=$(curl -s -o /tmp/out -w "%{http_code}" --max-time 280 \
+            -X POST "$BASE_URL/api/cache/refresh" \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{}' || echo 000)
+          echo "HTTP $code"; cat /tmp/out; echo
+          [ "$code" = "200" ] || { echo "::error::cache refresh returned HTTP $code"; exit 1; }

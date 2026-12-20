@@ -15,7 +15,13 @@ const https = require('https');
 const http = require('http');
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://campusrentalsllc.com';
-const CRON_SECRET = process.env.CRON_SECRET || 'campus-rentals-cache-refresh';
+const CRON_SECRET = process.env.CRON_SECRET;
+if (!CRON_SECRET) {
+  // No built-in default: the server no longer accepts one. The GitHub workflow
+  // .github/workflows/cache-refresh.yml refreshes the cache without a secret.
+  console.error('CRON_SECRET is not set; skipping (the cache-refresh GitHub workflow covers this).');
+  process.exit(0);
+}
 
 // Note: This script should be run at midnight CST (6 AM UTC)
 // CST is UTC-6, CDT (daylight saving) is UTC-5

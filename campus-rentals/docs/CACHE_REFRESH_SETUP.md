@@ -54,7 +54,7 @@ The cache refresh system automatically refreshes all property data, photos, amen
 Add to your `.env` file:
 
 ```bash
-CRON_SECRET=campus-rentals-cache-refresh  # Change this to a secure random string
+CRON_SECRET=<a long random string>  # required; there is no default. The cache-refresh GitHub workflow needs none (OIDC).
 NEXT_PUBLIC_SITE_URL=https://campusrentalsllc.com
 ```
 
