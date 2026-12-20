@@ -20,8 +20,13 @@ import { validateCaption, renderCaption } from './compliance'
 import { SLOT_STALE_HOURS } from './campaign'
 import { publishableImageUrl } from './media'
 
-/** How far ahead of its slot time a post counts as due (same-day window). */
-const DUE_EARLY_HOURS = 12
+/**
+ * How far ahead of its slot time a post counts as due. The publish job now runs
+ * hourly through the day, so a post goes out at its slot (within the hour)
+ * instead of at one fixed morning run; this only absorbs a run that starts a
+ * few minutes early. (Was 12h when the job ran once, Mon/Wed/Fri 14:30 UTC.)
+ */
+const DUE_EARLY_HOURS = 0.25
 import {
   createMediaContainer,
   createCarouselContainer,
@@ -246,10 +251,19 @@ export async function runPublishCycle(): Promise<PublishRunResult> {
 
   const now = new Date()
   const staleCutoff = new Date(now.getTime() - SLOT_STALE_HOURS * 3_600_000)
-  // A post is due on its slot's day even if its time is later that day — so
-  // posts dated under an earlier schedule (e.g. 5pm) still go out on the
-  // morning run of the same day instead of slipping to the next slot.
   const dueBy = new Date(now.getTime() + DUE_EARLY_HOURS * 3_600_000)
+  // An approved post whose slot passed more than SLOT_STALE_HOURS ago will
+  // never be picked up. Say so instead of leaving it sitting in Approved
+  // looking like it is still coming (friction log, Dec 9 2026).
+  const missed = await prisma.socialPost.updateMany({
+    where: { status: 'APPROVED', scheduledFor: { lt: staleCutoff } },
+    data: {
+      status: 'FAILED',
+      failureReason: `Missed its slot: not sent within ${SLOT_STALE_HOURS}h of the slot time. Set a new slot and approve it again.`,
+    },
+  })
+  if (missed.count > 0) console.warn(`[social] ${missed.count} approved post(s) missed their slot`)
+
   const ready = await prisma.socialPost.findMany({
     where: {
       status: 'APPROVED',

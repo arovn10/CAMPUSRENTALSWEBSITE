@@ -178,10 +178,29 @@ export function validateCaption(caption: string, hashtags: string[] = []): Compl
  */
 export const EQUAL_HOUSING_NOTICE = 'Campus Rentals LLC is an equal housing opportunity provider.'
 
+/**
+ * The hashtag line actually appended under a caption: the post's tags, minus
+ * any the caption body already contains (case-insensitive) and minus repeats.
+ * Without this a caption that carried its own #TulaneHousing got it twice
+ * (friction log, Dec 9 2026).
+ */
+export function appendedHashtags(body: string, hashtags: string[] = []): string[] {
+  const inBody = new Set(Array.from(body.matchAll(/#([\p{L}\p{N}_]+)/gu), (m) => m[1].toLowerCase()))
+  const out: string[] = []
+  for (const raw of hashtags) {
+    const tag = raw.replace(/^#+/, '').trim()
+    if (!tag || inBody.has(tag.toLowerCase())) continue
+    inBody.add(tag.toLowerCase())
+    out.push(tag)
+  }
+  return out
+}
+
 /** Assemble the published caption: body, notice where required, then hashtags. */
 export function renderCaption(body: string, hashtags: string[] = [], includeNotice = false): string {
   const parts = [body.trim()]
   if (includeNotice) parts.push(EQUAL_HOUSING_NOTICE)
-  if (hashtags.length > 0) parts.push(hashtags.map((t) => (t.startsWith('#') ? t : `#${t}`)).join(' '))
+  const tags = appendedHashtags(body, hashtags)
+  if (tags.length > 0) parts.push(tags.map((t) => `#${t}`).join(' '))
   return parts.filter(Boolean).join('\n\n')
 }

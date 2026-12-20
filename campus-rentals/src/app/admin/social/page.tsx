@@ -3,7 +3,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import InstagramConnectPanel from '@/components/social/InstagramConnectPanel'
 import SocialControlsPanel, { type SocialSettingsResponse } from '@/components/social/SocialControlsPanel'
-import { zonedTimeToUtc } from '@/lib/social/campaign'
+import { zonedTimeToUtc, SLOT_STALE_HOURS } from '@/lib/social/campaign'
+import { appendedHashtags } from '@/lib/social/compliance'
 import Image from 'next/image'
 import {
   ArrowPathIcon,
@@ -44,8 +45,15 @@ interface SocialPostRow {
   failureReason: string | null
   rejectionReason: string | null
   createdAt: string
+  updatedAt: string
   compliance: { ok: boolean; violations: ComplianceViolation[] }
   insights?: Array<{ reach: number; likes: number; saved: number; shares: number }>
+}
+
+interface JobRun {
+  at: string
+  ok: boolean
+  summary: string
 }
 
 interface Stats {
@@ -53,7 +61,12 @@ interface Stats {
   approved: number
   published: number
   failed: number
+  rejected: number
   followers: number | null
+  followersAsOf: string | null
+  followersFirst: { at: string; followers: number } | null
+  runs: Record<'publish' | 'insights' | 'generate', JobRun | null>
+  connectionProblem: { at: string; detail: string | null } | null
   followersChange30d: number | null
   hoursSinceLastPublish: number | null
   meanReachMature: number | null
@@ -97,11 +110,40 @@ function formatCentral(iso: string): string {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
+    year: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
     timeZone: CT,
   })
 }
+
+function hoursAgo(iso: string): number {
+  return (Date.now() - new Date(iso).getTime()) / 3_600_000
+}
+
+/** Followers card hint: freshness first, then change (30d, or since the series began). */
+function followersHint(s: Stats): string {
+  const parts: string[] = []
+  if (s.followersAsOf) {
+    const h = hoursAgo(s.followersAsOf)
+    parts.push(h > 12 ? `stale: read ${formatCentral(s.followersAsOf)}` : `as of ${formatCentral(s.followersAsOf)}`)
+  }
+  if (s.followersChange30d !== null) {
+    parts.push(`${s.followersChange30d >= 0 ? '+' : ''}${s.followersChange30d} in 30d`)
+  } else if (s.followersFirst && s.followers !== null) {
+    const d = s.followers - s.followersFirst.followers
+    parts.push(`${d >= 0 ? '+' : ''}${d} since ${new Date(s.followersFirst.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: CT })}`)
+  }
+  return parts.join(' · ') || 'no reading yet'
+}
+
+const JOB_LABELS: Record<keyof Stats['runs'], string> = {
+  publish: 'Publish job',
+  insights: 'Insights job',
+  generate: 'Draft generation',
+}
+
+const ALREADY_POSTED = 'Already posted on Instagram outside the queue'
 
 function authHeaders(): HeadersInit {
   const token =
@@ -122,6 +164,8 @@ export default function SocialReviewPage() {
   const [editing, setEditing] = useState<Record<string, string>>({})
   /** Slot being edited alongside the caption, as a Central-time datetime-local value. */
   const [editingSlot, setEditingSlot] = useState<Record<string, string>>({})
+  /** Hashtags being edited, space-separated, without '#'. */
+  const [editingTags, setEditingTags] = useState<Record<string, string>>({})
   const [settings, setSettings] = useState<SocialSettingsResponse | null>(null)
 
   const loadSettings = useCallback(async () => {
@@ -166,6 +210,14 @@ export default function SocialReviewPage() {
   }, [load])
 
   async function act(id: string, action: 'approve' | 'reject' | 'reset', extra?: Record<string, unknown>) {
+    const post = posts.find((p) => p.id === id)
+    if (action === 'approve' && post?.scheduledFor && hoursAgo(post.scheduledFor) > 0) {
+      const ok = window.confirm(
+        `This post's slot (${formatCentral(post.scheduledFor)} CT) has already passed. Approving sends it at the next ` +
+          `publish run. If it is already on Instagram, cancel and use "Already posted" instead.`
+      )
+      if (!ok) return
+    }
     setBusyId(id)
     setError(null)
     try {
@@ -202,6 +254,11 @@ export default function SocialReviewPage() {
       delete next[id]
       return next
     })
+    setEditingTags((e) => {
+      const next = { ...e }
+      delete next[id]
+      return next
+    })
   }
 
   async function saveCaption(id: string) {
@@ -209,6 +266,13 @@ export default function SocialReviewPage() {
     if (caption === undefined) return
     const slot = editingSlot[id]
     const body: Record<string, unknown> = { caption }
+    const tags = editingTags[id]
+    if (tags !== undefined) {
+      body.hashtags = tags
+        .split(/[\s,]+/)
+        .map((t) => t.replace(/^#+/, '').trim())
+        .filter(Boolean)
+    }
     // Caption and slot are saved together; the slot only when it was edited.
     if (slot !== undefined) {
       const post = posts.find((p) => p.id === id)
@@ -259,23 +323,55 @@ export default function SocialReviewPage() {
         </header>
 
         {stats && (
-          <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
             <Stat label="Drafts" value={stats.drafts} />
             <Stat label="Approved" value={stats.approved} />
             <Stat label="Published" value={stats.published} />
+            <Stat label="Failed" value={stats.failed} />
+            <Stat label="Rejected" value={stats.rejected} />
             <Stat
               label="Followers"
               value={stats.followers ?? '—'}
-              hint={
-                stats.followersChange30d !== null
-                  ? `${stats.followersChange30d >= 0 ? '+' : ''}${stats.followersChange30d} in 30d`
-                  : 'no history yet'
-              }
+              hint={followersHint(stats)}
+              warn={Boolean(stats.followersAsOf && hoursAgo(stats.followersAsOf) > 12)}
             />
           </div>
         )}
 
+        {stats?.connectionProblem && (
+          <Banner tone="error">
+            <strong>Instagram needs reconnecting.</strong> Meta rejected the saved token on{' '}
+            {formatCentral(stats.connectionProblem.at)} CT, so nothing can publish (and follower counts stop updating) until an
+            admin uses &ldquo;Reconnect with a new token&rdquo; below. &ldquo;Does not expire&rdquo; only means the token has no
+            end date; a password change or Meta security reset still invalidates it.
+            {stats.connectionProblem.detail && (
+              <span className="mt-1 block text-xs opacity-80">{stats.connectionProblem.detail}</span>
+            )}
+          </Banner>
+        )}
+
         <InstagramConnectPanel headers={authHeaders} onChange={load} />
+
+        {stats && (
+          <div className="mb-4 rounded-lg bg-white px-4 py-3 text-xs text-gray-600 ring-1 ring-gray-200">
+            {(Object.keys(JOB_LABELS) as Array<keyof Stats['runs']>).map((job) => {
+              const run = stats.runs?.[job]
+              return (
+                <p key={job} className="py-0.5">
+                  <span className="font-medium text-gray-800">{JOB_LABELS[job]}:</span>{' '}
+                  {run ? (
+                    <>
+                      last ran {formatCentral(run.at)} CT —{' '}
+                      <span className={run.ok ? 'text-gray-600' : 'text-red-700'}>{run.summary}</span>
+                    </>
+                  ) : (
+                    'no run recorded yet'
+                  )}
+                </p>
+              )
+            })}
+          </div>
+        )}
 
         {stats && !stats.publishingEnabled && (
           <Banner tone="warn">
@@ -303,6 +399,11 @@ export default function SocialReviewPage() {
               }`}
             >
               {s.charAt(0) + s.slice(1).toLowerCase()}
+              {stats && (
+                <span className="ml-1.5 opacity-70">
+                  {{ DRAFT: stats.drafts, APPROVED: stats.approved, PUBLISHED: stats.published, FAILED: stats.failed, REJECTED: stats.rejected }[s]}
+                </span>
+              )}
             </button>
           ))}
           <button
@@ -345,9 +446,23 @@ export default function SocialReviewPage() {
                   <span className="rounded bg-gray-100 px-2 py-1 font-medium text-gray-700">{post.kind}</span>
                   <span className="rounded bg-gray-100 px-2 py-1 text-gray-600">{post.format}</span>
                   {post.sourceRef && <span className="text-gray-400">#{post.sourceRef}</span>}
-                  {post.scheduledFor && (
+                  {post.scheduledFor && post.status !== 'PUBLISHED' && (
                     <span className="rounded bg-blue-50 px-2 py-1 font-medium text-blue-700">
                       Slot: {formatCentral(post.scheduledFor)} CT
+                    </span>
+                  )}
+                  {post.scheduledFor &&
+                    (post.status === 'DRAFT' || post.status === 'APPROVED') &&
+                    hoursAgo(post.scheduledFor) > 0 && (
+                      <span className="rounded bg-amber-100 px-2 py-1 font-medium text-amber-800">
+                        {hoursAgo(post.scheduledFor) > SLOT_STALE_HOURS
+                          ? 'Slot missed — set a new slot to use it'
+                          : `Slot passed — goes out at the next run only if approved within ${SLOT_STALE_HOURS}h`}
+                      </span>
+                    )}
+                  {post.status === 'PUBLISHED' && (
+                    <span className="rounded bg-green-50 px-2 py-1 font-medium text-green-700">
+                      {post.publishedAt ? `Published ${formatCentral(post.publishedAt)} CT` : 'Published (time not recorded)'}
                     </span>
                   )}
                   {post.igPermalink && (
@@ -385,6 +500,15 @@ export default function SocialReviewPage() {
                       rows={6}
                       className="w-full rounded-lg border border-gray-300 p-3 text-sm"
                     />
+                    <label className="mt-2 block text-sm text-gray-700">
+                      Hashtags (added under the caption; space-separated)
+                      <input
+                        value={editingTags[post.id] ?? post.hashtags.join(' ')}
+                        onChange={(e) => setEditingTags((s) => ({ ...s, [post.id]: e.target.value }))}
+                        className="mt-1 w-full rounded border border-gray-300 px-2 py-1"
+                        placeholder="none"
+                      />
+                    </label>
                     <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-gray-700">
                       Publish slot
                       <input
@@ -415,10 +539,15 @@ export default function SocialReviewPage() {
                   <p className="mb-3 whitespace-pre-wrap text-sm text-gray-800">{post.caption}</p>
                 )}
 
-                {post.hashtags.length > 0 && (
+                {editing[post.id] === undefined && appendedHashtags(post.caption, post.hashtags).length > 0 && (
                   <p className="mb-3 text-sm text-blue-600">
-                    {post.hashtags.map((t) => `#${t}`).join(' ')}
+                    <span className="mr-1 text-xs text-gray-400">Added under the caption:</span>
+                    {appendedHashtags(post.caption, post.hashtags).map((t) => `#${t}`).join(' ')}
                   </p>
+                )}
+
+                {post.status === 'REJECTED' && post.rejectionReason && (
+                  <p className="mb-3 rounded-lg bg-gray-50 p-3 text-sm text-gray-600">Rejected: {post.rejectionReason}</p>
                 )}
 
                 {!post.compliance.ok && (
@@ -473,6 +602,16 @@ export default function SocialReviewPage() {
                         </button>
                       </>
                     )}
+                    {(post.status === 'DRAFT' || post.status === 'APPROVED') && (
+                      <button
+                        onClick={() => act(post.id, 'reject', { rejectionReason: ALREADY_POSTED })}
+                        disabled={busyId === post.id}
+                        title="Takes it out of the queue so it can never be sent twice"
+                        className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50"
+                      >
+                        Already posted
+                      </button>
+                    )}
                     {(post.status === 'APPROVED' || post.status === 'FAILED' || post.status === 'REJECTED') && (
                       <button
                         onClick={() => act(post.id, 'reset')}
@@ -499,12 +638,12 @@ export default function SocialReviewPage() {
   )
 }
 
-function Stat({ label, value, hint }: { label: string; value: number | string; hint?: string }) {
+function Stat({ label, value, hint, warn }: { label: string; value: number | string; hint?: string; warn?: boolean }) {
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-4">
       <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{label}</p>
       <p className="mt-1 text-2xl font-semibold text-gray-900">{value}</p>
-      {hint && <p className="mt-0.5 text-xs text-gray-400">{hint}</p>}
+      {hint && <p className={`mt-0.5 text-xs ${warn ? 'text-amber-700' : 'text-gray-400'}`}>{hint}</p>}
     </div>
   )
 }

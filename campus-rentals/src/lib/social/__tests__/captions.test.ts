@@ -134,3 +134,14 @@ test('non-campaign listing caption also carries the three elements', () => {
   assert.ok(c.includes("DM '2422'"))
   assert.deepEqual(validateCaption(c, TAGS).violations, [])
 })
+
+test('appended hashtag line skips tags the caption already has, and repeats', async () => {
+  const { appendedHashtags, renderCaption } = await import('../compliance')
+  const body = 'Now pre-leasing 2422 Joseph St. #TulaneHousing #OffCampusHousing'
+  const tags = ['OffCampusHousing', 'NOLA', 'tulanehousing', '#NOLA', 'NewOrleans']
+  assert.deepEqual(appendedHashtags(body, tags), ['NOLA', 'NewOrleans'])
+  const out = renderCaption(body, tags)
+  assert.equal((out.match(/#TulaneHousing/gi) ?? []).length, 1)
+  assert.equal((out.match(/#OffCampusHousing/gi) ?? []).length, 1)
+  assert.ok(out.endsWith('#NOLA #NewOrleans'))
+})

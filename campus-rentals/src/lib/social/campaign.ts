@@ -120,13 +120,10 @@ export interface Slot {
 }
 
 /**
- * Publish runs at 14:30 UTC Mon/Wed/Fri — 8:30am CST / 9:30am CDT (Alec,
- * 2026-11-22: mornings; was 5:30pm). A slot opens at 14:00 UTC so the run
- * that day finds it due. This is the LEGACY schedule, used verbatim whenever no
- * `publish_schedule` setting has been saved at /admin/social.
+ * Mornings, Mon/Wed/Fri (Alec, 2026-11-22). The publish job runs hourly
+ * through the day (social-pipeline.yml), so a slot goes out within the hour
+ * after its time, in either CST or CDT.
  */
-const SLOT_HOUR_UTC = 14
-const ROLE_BY_WEEKDAY: Record<number, SlotRole> = { 1: 'unit', 3: 'feature', 5: 'lineup' }
 
 /** Drafts need time to be reviewed; a slot closer than this is not drafted for. */
 const REVIEW_LEAD_HOURS = 12
@@ -240,17 +237,11 @@ export function upcomingSlots(now = new Date(), count = draftHorizonSlots(), sch
   const earliest = now.getTime() + REVIEW_LEAD_HOURS * 3_600_000
   const out: Slot[] = []
 
-  if (!schedule) {
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), SLOT_HOUR_UTC))
-    const maxDays = Math.ceil(count / 3) * 7 + 7
-    for (let i = 0; i < maxDays && out.length < count; i++, d.setUTCDate(d.getUTCDate() + 1)) {
-      const role = ROLE_BY_WEEKDAY[d.getUTCDay()]
-      if (!role || d.getTime() < earliest) continue
-      const at = new Date(d)
-      out.push({ role, at, day: at.toISOString().slice(0, 10), week: isoWeek(at) })
-    }
-    return out
-  }
+  // No saved schedule = the default Mon/Wed/Fri 8:00 AM Central, DST-aware.
+  // (Until 2026-12-20 the unsaved default was a fixed 14:00 UTC, which is
+  // 8:00 in winter but 9:00 in daylight time while the screen said "8:00 AM
+  // CT" — friction log, Dec 11 2026.)
+  if (!schedule) schedule = DEFAULT_SCHEDULE
 
   const roles = rolesForDays(schedule.days)
   const perWeek = Math.max(1, Object.keys(roles).length)

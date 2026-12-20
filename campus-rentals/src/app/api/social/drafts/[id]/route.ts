@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import type { Prisma } from '@prisma/client'
 import { requireSocialReviewer, errorResponse } from '@/lib/social/guard'
 import { validateCaption } from '@/lib/social/compliance'
+import { SLOT_STALE_HOURS } from '@/lib/social/campaign'
 
 // Prisma talks to Accelerate over fetch; keep Next's data cache out of it so
 // route handlers never serve stale DB reads.
@@ -82,6 +83,15 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
       }
       if (mediaUrls.length === 0) {
         return NextResponse.json({ error: 'Attach media before approving' }, { status: 422 })
+      }
+      // A slot more than SLOT_STALE_HOURS in the past is never published, so
+      // approving it would only park it. Ask for a new slot instead.
+      const slot = data.scheduledFor !== undefined ? (data.scheduledFor as Date | null) : existing.scheduledFor
+      if (slot && slot.getTime() < Date.now() - SLOT_STALE_HOURS * 3_600_000) {
+        return NextResponse.json(
+          { error: 'This post’s slot has passed. Set a new slot (Edit caption / slot) before approving.' },
+          { status: 422 }
+        )
       }
       data.status = 'APPROVED'
       data.reviewer = { connect: { id: gate.user.id } }

@@ -95,7 +95,7 @@ export async function GET(request: NextRequest) {
       scheduleSaved: schedule !== null,
       cadence: schedule
         ? describeSchedule(schedule)
-        : 'Mon/Wed/Fri at 8:00 AM CT (default: 14:00 UTC — 9:00 AM during daylight time)',
+        : `${describeSchedule(DEFAULT_SCHEDULE)} (default)`,
       templates: TEMPLATE_KEYS.map((key) => ({
         key,
         label: TEMPLATE_DEFS[key].label,
